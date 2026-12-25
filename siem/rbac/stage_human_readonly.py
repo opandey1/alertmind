@@ -8,10 +8,13 @@ from pathlib import Path
 import re
 import stat
 
-ROOT = Path('/root/alertmind-broker-tls-compact/human-readonly-stage')
+ROOT = Path('/root/alertmind-broker-tls-compact/human-readonly-v2-stage')
 NAMES = ('human_readonly_operator.py', 'collect_server_inventory.py',
-         'compact_operator.py', 'human_readonly_acceptance.js', 'SHA256SUMS')
-SCOPE = 'socanalyst-mapping-ui-recovery-safe-acceptance; not execution release'
+         'collect_human_baseline.py', 'compact_operator.py',
+         'indexer-role_socanalyst_ro.json', 'indexer-role_socanalyst_ro_saved_objects.json',
+         'indexer-role-mapping_socanalyst_ro.json', 'indexer-role_assistant_alerts_ro.json',
+         'indexer-role-mapping_assistant_alerts_ro.json', 'scope-contract.json', 'SHA256SUMS')
+SCOPE = 'socanalyst-server-rule-and-saved-objects-read; not execution release'
 
 
 def need(ok):
@@ -97,9 +100,9 @@ def main():
             os.fsync(fd)
         finally:
             os.close(fd)
-        print('PASS root-private human stage: five exact files; syntax only; no operator executed')
+        print(f'PASS root-private human stage: {len(NAMES)} exact files; syntax only; no operator executed')
         print('PASS reviewed public packet SHA-256: ' + expected)
-        print('STOP POINT: staging only; live preflight/install/restart/acceptance remain separately held')
+        print('STOP POINT: staging only; every live action and the acceptance remain separately held')
         return 0
     except Exception:
         print('STOP: human public staging refused; preserve any stage; no operator executed')

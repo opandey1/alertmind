@@ -1,5 +1,10 @@
 # Focused review submission — human readonly transaction
 
+**Superseded on 25 December 2026** by the
+[rework](human-readonly-rework-2026-12-25.md). The 24 December review rejected
+this package: its Dashboard label hides the Wazuh pages and Discover from the
+analyst. The text below is kept as the October record.
+
 Status: **awaiting-review**. Codex author implementation, not independent approval,
 live release or Phase1 closure. Base main3496790; branch `feat/rbac-human-readonly-package`.
 

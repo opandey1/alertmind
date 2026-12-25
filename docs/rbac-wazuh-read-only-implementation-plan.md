@@ -314,7 +314,10 @@ Create a Wazuh internal user `socanalyst` and map it to:
 - an Indexer role `alertmind_socanalyst_ro` with
   `cluster_composite_ops_ro`, read access only to `wazuh-alerts-4.x-*`,
   read-only access to the required dashboard tenant, and document-level
-  filtering on `agent.id` values `001` and `002`; and
+  filtering on `agent.id` values `001` and `002`. Correction of 25 December
+  2026: the role also needs three read actions on the `.kibana` alias, because
+  the Dashboard reads index patterns and dashboards with the user's own login
+  and tenant permission alone does not allow it; and
 - the minimum Wazuh Server API read role required by the Dashboard. If the
   built-in `readonly` role is used for compatibility, document that it is
   broader than alert-only access and verify that all write/active-response

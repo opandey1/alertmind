@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "date": "2026-12-25",
+  "role": "author",
+  "author": "Claude",
+  "branch": "fix/rbac-human-readonly-rework",
+  "base_commit": "a5617bd274d0cf68f3a1d90f719cffe188b60656",
+  "review_status": "awaiting-review",
+  "replaces": "October package 9a1c241, rejected on 2026-12-24",
+  "scope": "one Wazuh Server rule linked to readonly, and one .kibana read block in the analyst Indexer role; no Dashboard file or service change",
+  "vm_execution_by_author": false,
+  "live_changes_authorized": false,
+  "owner_approval_of_kibana_read": "pending",
+  "phase1_closed": false,
+  "accepted_server_summary_sha256": "d3db272c808ddb23c7532530c096087a7b336481b6503bc783cf390111c4f046",
+  "public_packet": {
+    "sha256": "2867e81bdb697bef71280e82a35b8062308eed33afdfc347760f072dadcea69b",
+    "bytes": 126039,
+    "source_count": 10,
+    "file_count_including_checksums": 11,
+    "deterministic_rebuild_equal": "Python 3.13.18 and 3.10.20 give the same bytes",
+    "sources_lf_normalized": true,
+    "files": [
+      {
+        "name": "human_readonly_operator.py",
+        "sha256": "40ce7e6f2851e06a9b057b8e70cea5ea843e442bbf2873f5cba8cb0b7ddeae29"
+      },
+      {
+        "name": "collect_server_inventory.py",
+        "sha256": "96e64194cbed95a5cd8526e9f76c7f38432c8061c29f9fe1c8d7239a340a030e",
+        "reused_unchanged": true
+      },
+      {
+        "name": "collect_human_baseline.py",
+        "sha256": "88700ba48990af11311643a0eb115eb34606a854893fe90fd167b269a560f3f1",
+        "reused_unchanged": true
+      },
+      {
+        "name": "compact_operator.py",
+        "sha256": "2200ccbe60fa347039ede8e7b627041056e21f2bdaed6755b7964e9529c48942",
+        "reused_unchanged": true
+      },
+      {
+        "name": "indexer-role_socanalyst_ro.json",
+        "sha256": "f016fcfa9af1fbbd090525297cf2d77416e6df8b8050c9d195dcab1ffb54a2e0",
+        "reused_unchanged": true
+      },
+      {
+        "name": "indexer-role_socanalyst_ro_saved_objects.json",
+        "sha256": "f944a221327d9f3bf0eadf9602b5d782e389f571f09be5918cb60f6cd347a3c1"
+      },
+      {
+        "name": "indexer-role-mapping_socanalyst_ro.json",
+        "sha256": "2e4b1f7d73db8fca1924f96c42cfd49700228ae1f2faa5d9c21bb2541764a168",
+        "reused_unchanged": true
+      },
+      {
+        "name": "indexer-role_assistant_alerts_ro.json",
+        "sha256": "b34abdd0d1be4c003e78c2231f8fc48f533b2430c6a436870a24009199bf890f",
+        "reused_unchanged": true
+      },
+      {
+        "name": "indexer-role-mapping_assistant_alerts_ro.json",
+        "sha256": "a9b6095beca58291c48747cbaf3aa7e0144ce829fd2bd346ac3cc1b819ad162c",
+        "reused_unchanged": true
+      },
+      {
+        "name": "scope-contract.json",
+        "sha256": "b322a929a7a7423c1f029076469ee2e943036472b62fa493a32f71ca2dfca662",
+        "reused_unchanged": true
+      },
+      {
+        "name": "SHA256SUMS",
+        "sha256": "0f488d07279f0d8fde6785db592438c6493ebb10416dd4e1cbed555e836ac49e"
+      }
+    ]
+  },
+  "additional_review_scope_lf_sha256": {
+    "siem/rbac/stage_human_readonly.py": "d353738bbaf3ebdabcb2e612cbc27f3c794509b13c77840a9b01ba26ebb7c827",
+    "siem/rbac/build_human_readonly_packet.py": "6d50766e5d3659faa12cc49e0797b844c9b2342923c44aab0d824406bb8c06c9",
+    "siem/rbac/plan_socanalyst_readonly.py": "d8974e32579bb8a5bbda882bfea8052407a2b080f291f50d6a721551a30264e0",
+    "assistant/tests/test_human_readonly_package.py": "1f84ead9f3421f0de00056143e285542494205fcb51f127b829af1a175cc675b",
+    "docs/runbooks/rbac-human-readonly-deployment.md": "59d7543c25bdfe3194ed3fee4a5ca60d356c6fefe32ec0f26d51103ad6d89ffc"
+  },
+  "unchanged_accepted_files_lf_sha256": {
+    "siem/rbac/human_readonly_acceptance.js": "25b1a59a474eb94f566b794f0a1f0dd43d20bb6d0cc880a576b55838a6e9a2a8",
+    "siem/rbac/SHA256SUMS": "70a354bfb6877304c108f85b155aed290c56f5e300cb320d60c21e82130f33a1",
+    "siem/rbac/HUMAN-BASELINE-SHA256SUMS": "28d8906511357cf1a8a263261a6f3d9db651f507a1616384e6b369167d635447"
+  },
+  "environment": {
+    "platform": "disposable Linux container",
+    "python": "3.13.18 for tests; 3.10.20 for the operator",
+    "node": "22.24.0",
+    "dashboard": "complete vendor package wazuh-dashboard 4.14.7",
+    "server_api": "Wazuh v4.14.7 API and RBAC code, real HTTP over TLS",
+    "indexer": "stand-in that applies the committed role files as opensearch-security 2.19.5.0 does; not a real Indexer",
+    "systemd": "simulated systemctl",
+    "operator_edits_for_the_sandbox": "three certificate pins, the file pins that follow from them, and the baseline digest"
+  },
+  "results": {
+    "focused_unittest": {
+      "test_human_readonly_package": 40,
+      "test_rbac_templates": 25,
+      "test_human_baseline": 28,
+      "test_socanalyst_readonly_preview": 6,
+      "status": "PASS"
+    },
+    "full_unittest_container": {
+      "discovered": 1470,
+      "passed": 1461,
+      "skipped": 3,
+      "failed": 6,
+      "note": "the same 6 native file-lock tests fail on unmodified a5617bd; this container has no OFD locks"
+    },
+    "full_unittest_linux_kernel": "run after the commit; see the HANDOFF entry of 25 December 2026",
+    "windows_like_run": "CRLF checkout, cp1252 default encoding, Linux-only modules and functions hidden: 113 focused tests run, 111 OK and 2 Linux staging tests skipped; same packet digest",
+    "frozen_evidence_verifier": "PASS",
+    "git_diff_check": "PASS",
+    "guards_neutralised_one_at_a_time": {
+      "operator": "39 of 39 caught",
+      "stager": "11 of 15 caught; the other 4 repeat a check that a later line also makes"
+    },
+    "logic_changes_one_at_a_time": "36 of 36 caught"
+  },
+  "sandbox_rehearsal": {
+    "whole_window": "the bash blocks of runbook steps 3 to 6, executed as written from the October state: PASS",
+    "gap_before_the_role_change": "analyst read of .kibana refused with HTTP 403; server preflight and install refused with UI_LABEL_PRESENT while the October label was present",
+    "server_api_requests": {
+      "preflight": 17,
+      "install": 49,
+      "check": 17,
+      "rollback": 49
+    },
+    "interruptions": "32 SIGKILL moments in server install and rollback, 26 of them during the action; left the rule absent, unlinked or linked; the same command then finished correctly 32 of 32 times",
+    "foreign_changes_refused_without_a_write": [
+      "extra rule",
+      "extra rule linked to readonly",
+      "extra API user",
+      "own rule also linked to administrator",
+      "own rule widened to every user",
+      "extra role",
+      "extra policy",
+      "permission mode switched to black"
+    ],
+    "server_request_limit": "install stopped at request 13 with code=HTTP_STATUS and passed one minute later",
+    "indexer_write_faults": "HTTP 500, lost response and ignored write were each named; the same command then passed",
+    "analyst_in_a_real_browser": {
+      "browser": "Chromium",
+      "wazuh_home_and_agents_page": "open",
+      "pinned_helper": "schema 2 success",
+      "discover": "opens; agents 001 and 002 only",
+      "saved_dashboards": "both open",
+      "page_write_at_login": "PUT /api/saved_objects/index-pattern/... refused with HTTP 403",
+      "page_setting_write": "POST /api/opensearch-dashboards/settings refused with HTTP 403"
+    },
+    "password_change_during_an_open_analyst_session": "agent reads, saved objects and a new Server token were all refused"
+  },
+  "not_proven": [
+    "a real Indexer, real systemd, Firefox and the live VM",
+    "Windows and hosted CI runs of the new tests",
+    "PowerShell blocks of the runbook: unchanged from October apart from one message, not executed",
+    "any live installation, acceptance, rollback or restoration of this package",
+    "independent approval or execution release"
+  ]
+}

@@ -286,7 +286,7 @@ matching Server predicate/linked role; unknown predicates remain blockers.
 
 Only then bind the unique live `readonly` name to its current ID and prepare
 `alertmind_socanalyst_server_ro`, preserving other mappings. Independently review
-the exact predicate, narrow read-only UI role-list addition, private backups,
+the exact predicate, an unchanged read-only UI role list, private backups,
 compare-before-edit recovery and safe backend-denial probes before owner-approved
 activation. No copied wildcard/example, guessed `username`/`user_name`, direct
 Server user, assistant Server grant or permanent numeric ID is supplied here.

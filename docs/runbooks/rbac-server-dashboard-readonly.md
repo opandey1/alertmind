@@ -1,5 +1,14 @@
 # Server/Dashboard read-only implementation gate
 
+**Correction, 25 December 2026:** this page used to say that adding the
+analyst's role to the Dashboard read-only list only suppresses editing controls.
+That is wrong on Wazuh Dashboard 4.14.7. A listed role loses every app except
+Home and Dashboards, and the Edit and Clone buttons stay visible. The list must
+stay as it is. The analyst's Indexer role also needs read access to `.kibana`.
+The [reworked package](rbac-human-readonly-deployment.md) and its
+[review notes](../reviews/human-readonly-rework-2026-12-25.md) give the evidence.
+The affected lines below are corrected. Dated status text is left as history.
+
 **Active work order, updated 6 October 2026:** use the [finite Phase 1 exit checklist](../rbac-phase1-exit-checklist.md).
 The compact package and clone rehearsal are complete recorded checkpoints;
 original-VM deployment/start and trusted-profile L6 reads/continuity now have
@@ -34,8 +43,8 @@ OIDC/reader/UI implementation. The three authorization planes stay distinct:
 
 | Plane | Target | Preserve / prohibit |
 |---|---|---|
-| Indexer | Existing `socanalyst` -> `alertmind_socanalyst_ro` | Existing alert namespace, agent-ID 001/002 DLS and global read-only tenant; no new grants in this package |
-| Dashboard | Existing internal-user login, read-only presentation | Add the exact effective custom role to read-only UI configuration only after inventory and review; retain existing role labels |
+| Indexer | Existing `socanalyst` -> `alertmind_socanalyst_ro` | Existing alert namespace, agent-ID 001/002 DLS and global read-only tenant; one added read-only block for `.kibana`, after explicit owner approval |
+| Dashboard | Existing internal-user login | Leave the read-only UI role list unchanged. The analyst's role must not be in it, because that hides the Wazuh pages and Discover |
 | Wazuh Server | Dashboard authorization context for `socanalyst` -> built-in `readonly` | Separate Server mapping; no guessed numeric IDs, password duplication or direct Server user creation |
 | Assistant | Existing `assistant-svc` on Indexer only | No Server identity, Dashboard grant, broker credential or new tunnel destination |
 
@@ -192,7 +201,7 @@ human context**, not infer it from the broker's direct administrator token.
 is an import-only, pure-Python preview for reviewed, sanitized inventory
 summaries and an in-memory Dashboard read-only-role list. It has no CLI, HTTP,
 filesystem, service-control or credential path. The output preserves the role
-list exactly and appends `alertmind_socanalyst_ro` only if absent. It names the
+list exactly and refuses a list that contains `alertmind_socanalyst_ro`. It names the
 intended built-in Server role and mapping but emits **no Server rule payload**:
 the Dashboard's actual authorization-context key and all overlapping rules
 remain unproven. A numeric role ID in an older Server inventory is never used
@@ -240,12 +249,12 @@ After inventory, review an exact before/after package with these boundaries:
 - If already true, preserve `run_as`; otherwise change only the selected,
   verified Dashboard connection after confirming existing administrator access
   will survive. Multiple connections need an explicit selection and scope.
-- If absent, add `alertmind_socanalyst_ro` to the Dashboard read-only UI role
-  list, preserving its existing entries. This suppresses editing controls;
-  authorization must still be enforced by the Indexer and Server.
+- Leave the Dashboard read-only UI role list unchanged. `alertmind_socanalyst_ro`
+  must not be in it. The Indexer and Server enforce read-only access.
 - Preserve disabled multitenancy unless a separate reviewed need is established.
-  Do not grant `kibana_user`, `all_access`, a write tenant or `.kibana*` access
-  to fix UI errors without reviewing the exact necessary request.
+  Do not grant `kibana_user`, `all_access` or a write tenant. The reviewed need
+  for saved objects is three read actions on the `.kibana` alias only:
+  `indices:data/read/get`, `indices:data/read/mget*`, `indices:data/read/search`.
 - No monitoring-index grant is authorized. A necessary read returning 403 must
   be documented and reviewed before any additional index permission.
 - Snapshot availability, console access, private root-only backups, exact
@@ -261,7 +270,7 @@ After inventory, review an exact before/after package with these boundaries:
 | Alert scope | Alert views/aggregates exclude agent 000 and are labelled DLS-scoped; do not compare totals as equal to admin |
 | Saved dashboards | Required two operational dashboards open without edits or broad fallback grants |
 | Effective permissions | Complete Indexer and actual Server-context policy readbacks agree with the minimal change set |
-| Read-only UI | Editing controls unavailable; this alone is not behavioral write-denial proof |
+| Editing controls | Edit and Clone may be visible and are not used; the Indexer refuses the write. What is visible is not behavioral write-denial proof |
 | Server security read | A protected read requiring security-administration access is denied to the authenticated human context; check exact request against installed API version |
 | Index writes | Use only the previously reviewed fail-safe document strategy, with fresh same-principal positive read and pre/post checks; never reuse stale targets |
 | Server writes/actions | Must have a version-checked, zero-state-change fallback before any request is issued; otherwise remain NOT TESTED and block the corresponding claim |

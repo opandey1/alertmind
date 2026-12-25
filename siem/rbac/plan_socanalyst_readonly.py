@@ -77,10 +77,10 @@ def preview(server, dashboard, readonly_roles):
             BUILTIN_UI_ROLE in readonly_roles, 'ROLE_LIST')
     require(dashboard.get('readonly_ui_matches_socanalyst_role') is
             (TARGET_ROLE in readonly_roles), 'ROLE_LIST_DRIFT')
+    # A listed role loses every app except Home and Dashboards, so the analyst's
+    # role must stay out of this list. The Indexer and Server enforce read-only.
+    require(TARGET_ROLE not in readonly_roles, 'ROLE_LISTED')
 
-    proposed = list(readonly_roles)
-    if TARGET_ROLE not in proposed:
-        proposed.append(TARGET_ROLE)
     return {
         'status': 'OFFLINE_PREVIEW_ONLY',
         'mutation_authorized': False,
@@ -88,7 +88,7 @@ def preview(server, dashboard, readonly_roles):
         'server_role_name': SERVER_ROLE,
         'server_rule_payload': None,
         'dashboard_readonly_roles_before': list(readonly_roles),
-        'dashboard_readonly_roles_after': proposed,
-        'dashboard_file_change_proposed': proposed != readonly_roles,
+        'dashboard_readonly_roles_after': list(readonly_roles),
+        'dashboard_file_change_proposed': False,
         'blockers': list(BLOCKERS),
     }
