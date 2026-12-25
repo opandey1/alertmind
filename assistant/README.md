@@ -72,13 +72,14 @@ assistant/
 ├── injection.py         # instruction-marker scan + reserved-delimiter boundary gate
 ├── samples.py           # synthetic demo fixtures (planted secrets / planted injection)
 ├── audit.py             # shared audit-record contract + idempotent JSONL append
-├── ui_helpers.py        # side-effect-free presentation helpers
+├── ui_helpers.py        # alert header and shared answer card; untrusted text only as plain text
+├── .streamlit/config.toml # app theme; hides the Deploy button
 │
 ├── requirements.txt · .env.example       # flexible user-install specification
 ├── requirements-ci.lock                  # hash-pinned Python 3.12 linux set used by offline CI
 ├── README.md · DESIGN_AND_CHANGELOG.md   # design decisions, review log, Q&A
 │
-├── tests/               # 1470 unittest methods across 80 files
+├── tests/               # 1490 unittest methods across 81 files
 │   ├── test_redact.py            # redaction proof (plants secrets, asserts none leak)
 │   ├── test_redaction_trace.py   # trace masks values; proof and production paths cannot diverge
 │   ├── test_injection.py         # recorded injection scenario (mock + real provider)
@@ -87,6 +88,7 @@ assistant/
 │   ├── test_paste_pipeline.py    # limits, parse modes, boundary gate, consent, no raw storage
 │   ├── test_adhoc_audit.py       # one record, idempotent, sanitised, tri-state schema_valid
 │   ├── test_paste_ui.py          # Streamlit state handling (uses AppTest; no live server required)
+│   ├── test_app_ui.py            # what each tab shows for good, bad and hostile model answers
 │   ├── test_llm_providers.py     # offline endpoint/payload regression tests
 │   ├── test_schema.py            # runtime/formal schema alignment and query bounds
 │   ├── test_rebuild_from_audit.py# non-destructive rebuild and ground-truth path handling
@@ -124,7 +126,7 @@ assistant/
 ```bash
 cd assistant
 pip install -r requirements.txt
-python -m unittest discover -s tests -p "test_*.py"   # full suite — 1470 tests
+python -m unittest discover -s tests -p "test_*.py"   # full suite — 1490 tests
 python tests/test_redact.py                       # redaction proof (non-zero exit if a secret leaks)
 python tests/test_injection.py                    # recorded injection scenario (mock)
 python runner.py --provider mock --view operational
@@ -257,6 +259,8 @@ A second Streamlit tab, **🧪 Paste & inspect**, runs arbitrary *synthetic or a
 - **Egress consent:** every non-loopback model endpoint requires an explicit confirmation bound to the current input, provider, model and endpoint. Mock and verified loopback endpoints do not require external-egress consent.
 - **Sanitized evidence:** the redaction trace stores masks, lengths and an optional keyed HMAC fingerprint (`ALERTMIND_TRACE_HMAC_KEY`); it never stores an unsalted digest of the raw value. Proof download and a **one-shot idempotent** audit save (`outputs/adhoc/`) omit raw input and tested secret values.
 - **State safety:** changing the input/sample clears the old result, editable draft and consent. Configuration changes mark a result stale and disable proof/audit actions until rerun.
+- **Untrusted text is never Markdown:** both tabs show model, provider and alert text only as plain text. A Markdown image in a model answer would otherwise make the analyst's browser fetch an address that the model chose.
+- **A failed answer is never a draft:** if the call fails, or the answer is not JSON or breaks the schema, the tab says so, gives the reason and shows no draft.
 - **Audit semantics:** `schema_valid` is tri-state — `true`/`false` only after validation and `null` when a request was blocked or not evaluated; `call_status` records why.
 - **Excluded from the frozen benchmark.** Ad-hoc results and any reference label are exploratory and never combined with the §9 corpus results.
 

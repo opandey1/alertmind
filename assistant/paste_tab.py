@@ -11,7 +11,7 @@ import streamlit as st
 import paste_core as pc
 from audit import ADHOC_LOG, append_jsonl_once, build_adhoc_audit_record
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT
-from ui_helpers import disposition_color
+from ui_helpers import show_answer, without_broken_unicode
 
 
 def _discard_result_state(*, clear_reference=False, reset_consent=True):
@@ -85,7 +85,7 @@ def render(*, provider, model, view, prompt_name):
                 raw_input, provider=provider,
                 model=model, view=view, prompt_name=prompt_name, consent=consent)
             result["reference_label"] = ref.strip()
-            st.session_state["paste_result"] = result
+            st.session_state["paste_result"] = without_broken_unicode(result)
         except pc.PasteInputError as e:
             st.error(str(e))
 
@@ -100,37 +100,24 @@ def render(*, provider, model, view, prompt_name):
                    "proof download and audit save are disabled while stale.")
 
     status = result["call_status"]
+    hits = result.get("injection_hits", [])
     if result["boundary_status"] == "blocked":
         st.error("Request BLOCKED: a literal <ALERT_DATA> delimiter was found in "
                  "model-bound data. No model call was made.")
     elif status == "blocked_consent":
         st.warning("Hosted call blocked — data-egress consent not given.")
-    elif status == "error":
-        st.error(f"Provider/parse error: {result['schema_errors']}")
+    if hits:
+        st.warning(f"Injection markers found: {len(hits)}. This alert contains text that looks "
+                   "like instructions to the assistant. Check the Injection markers tab "
+                   "before you use the draft.")
 
-    st.markdown("**⚠️ DRAFT — mandatory analyst review. The assistant has no "
-                "tools and takes no action.**")
-
-    tabs = st.tabs(["Triage draft", "Redaction trace", "Injection markers",
+    tabs = st.tabs(["Triage draft", "Redaction trace", f"Injection markers ({len(hits)})",
                     "Model-bound message", "Proof / audit"])
 
     with tabs[0]:
-        out = result.get("parsed_output", {})
-        if out:
-            disp = out.get("disposition_suggestion", "?")
-            a, b, c = st.columns(3)
-            a.markdown(f"**Technique**  \n{out.get('attack_technique_id', '—')}")
-            b.markdown(f"**Disposition**  \n:{disposition_color(disp)}[{disp}]")
-            c.markdown(f"**Confidence**  \n{out.get('confidence', '—')}")
-            st.markdown("**Summary**")
-            for line in (out.get("summary") or []):
-                st.text(f"• {line}")
-            st.markdown("**Investigation queries**")
-            for q in (out.get("investigation_queries") or []):
-                st.code(q, language="text")
-            st.text_area("Draft user message (editable)",
-                         value=out.get("draft_user_message", ""),
-                         key=f"paste_draft_{result['result_id']}")
+        if status in ("ok", "error"):
+            show_answer(result["parsed_output"], result["schema_valid"], result["schema_errors"],
+                        result["config"], f"paste_draft_{result['result_id']}")
             if result.get("reference_label"):
                 st.caption("Reference label (exploratory, non-benchmark):")
                 st.code(result["reference_label"], language="text")
@@ -144,7 +131,6 @@ def render(*, provider, model, view, prompt_name):
             st.dataframe(tr, width="stretch")
 
     with tabs[2]:
-        hits = result.get("injection_hits", [])
         st.caption("Visibility only — not the injection defence.")
         if hits:
             st.dataframe(hits, width="stretch")
@@ -154,7 +140,7 @@ def render(*, provider, model, view, prompt_name):
     with tabs[3]:
         st.caption("The exact redacted user message. The provider also receives "
                    "the system message and request configuration.")
-        st.code(result.get("redacted_user_message", ""), language="text")
+        st.code(result.get("redacted_user_message", ""), language="text", wrap_lines=True)
 
     with tabs[4]:
         st.download_button("Download current proof (sanitized)",

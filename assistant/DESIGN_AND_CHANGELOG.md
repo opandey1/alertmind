@@ -297,6 +297,24 @@ MTTD: median **2.32 s** (20 unique alerts) — a property of the detection rules
 
 ## 7. Changelog
 
+### UI defect fixes — 25 December 2026
+
+A review of the running app on 24 December found nine defects. They do not change a recorded result: the benchmark and the timing study did not use this UI.
+
+| # | Defect | Fix |
+|---|---|---|
+| 1 | Model, provider and alert text was rendered as Markdown. An image in a model answer made the analyst's browser fetch its address, without a click. | `ui_helpers.py` shows this text only with `st.text` and `st.code`. |
+| 2 | Paste & inspect did not show `caveats`, where the prompt tells the model to report injection attempts. | Both tabs show the caveats, the settings used and the schema check. |
+| 3 | An answer that failed the schema check looked like a normal draft. | The tab reports the failure and its reason, and shows no draft. |
+| 4 | Editing the Triage draft erased the whole answer. | The answer stays until another alert is chosen. Changed settings mark it as outdated. |
+| 5 | Injection markers were easy to miss. | A banner, and a count on the tab. |
+| 6 | Long queries were cut off. | They wrap. |
+| 7 | The disposition was the smallest result and a raw code. Severity, host and time were hidden in the JSON. | The disposition comes first, in words. A header shows severity, host and time. The severity bands are those of the Wazuh 4.14 Dashboard. |
+| 8 | The evaluator counted the six benign alerts in its technique score: 11/20 where `report.md` says 11/14. | Attack and benign alerts are scored separately. |
+| 9 | The default Ollama model was not the documented tag, and the look followed the computer's theme. | Default `llama3.1:8b`, a fixed theme, no Deploy button. |
+
+Tests: `tests/test_app_ui.py`. Screenshots with the mock provider: [triage](../evidence/ui/assistant-ui-triage-2026-12-25.png), [paste](../evidence/ui/assistant-ui-paste-2026-12-25.png), [evaluator](../evidence/ui/assistant-ui-evaluator-2026-12-25.png). The week-3 screenshots stay as they were.
+
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)
 
 A local, single-user Streamlit tab that runs synthetic or approved telemetry through the same redaction/view/prompt/model/schema pipeline as batch triage. Scope and honesty constraints:
