@@ -73,13 +73,13 @@ assistant/
 ├── samples.py           # synthetic demo fixtures (planted secrets / planted injection)
 ├── audit.py             # shared audit-record contract + idempotent JSONL append
 ├── ui_helpers.py        # alert header and shared answer card; untrusted text only as plain text
-├── .streamlit/config.toml # app theme; hides the Deploy button
+├── .streamlit/config.toml # theme; this computer only; no usage statistics
 │
 ├── requirements.txt · .env.example       # flexible user-install specification
 ├── requirements-ci.lock                  # hash-pinned Python 3.12 linux set used by offline CI
 ├── README.md · DESIGN_AND_CHANGELOG.md   # design decisions, review log, Q&A
 │
-├── tests/               # 1490 unittest methods across 81 files
+├── tests/               # 1491 unittest methods across 81 files
 │   ├── test_redact.py            # redaction proof (plants secrets, asserts none leak)
 │   ├── test_redaction_trace.py   # trace masks values; proof and production paths cannot diverge
 │   ├── test_injection.py         # recorded injection scenario (mock + real provider)
@@ -126,7 +126,7 @@ assistant/
 ```bash
 cd assistant
 pip install -r requirements.txt
-python -m unittest discover -s tests -p "test_*.py"   # full suite — 1490 tests
+python -m unittest discover -s tests -p "test_*.py"   # full suite — 1491 tests
 python tests/test_redact.py                       # redaction proof (non-zero exit if a secret leaks)
 python tests/test_injection.py                    # recorded injection scenario (mock)
 python runner.py --provider mock --view operational
@@ -253,7 +253,7 @@ short timeout — so a misconfiguration fails in ~20s instead of hanging 300s pe
 
 A second Streamlit tab, **🧪 Paste & inspect**, runs arbitrary *synthetic or approved* telemetry (JSON or plain text) through `redact_alert_with_trace → apply_view → injection scan → boundary gate → prompt → one model call → schema`. It **shares the batch path's redaction implementation and model boundary, but is not the same pipeline** — it adds input limits, a redaction trace, injection visibility, delimiter blocking, egress consent and explicit one-shot audit persistence, and it does not score. It exists to make the redaction and injection claims inspectable live, not just via offline proof files.
 
-- **Local, single-user only.** Bind to localhost. Post-v1 work has independently reviewed the least-privilege Indexer identities and restricted SSH transport described in `architecture/soc-architecture.md` §8; the transport proof was merged through PR #16, while the owner-executed rollback/revocation drill awaits independent evidence review. This UI still has no OIDC/application authorization and does not retrieve live Wazuh alerts, so it is not yet production- or multi-user-safe.
+- **Local, single-user only.** The app accepts connections only from this computer (`.streamlit/config.toml`). Post-v1 work has independently reviewed the least-privilege Indexer identities and restricted SSH transport described in `architecture/soc-architecture.md` §8; the transport proof was merged through PR #16, while the owner-executed rollback/revocation drill awaits independent evidence review. This UI still has no OIDC/application authorization and does not retrieve live Wazuh alerts, so it is not yet production- or multi-user-safe.
 - **Input limits:** ≤ 50,000 chars, depth ≤ 20, ≤ 10,000 nodes.
 - **Hard boundary gate:** a literal `<ALERT_DATA>`/`</ALERT_DATA>` delimiter in any model-bound key or value **blocks the call**. Enforcement independently checks the complete serialized object immediately before the provider path.
 - **Egress consent:** every non-loopback model endpoint requires an explicit confirmation bound to the current input, provider, model and endpoint. Mock and verified loopback endpoints do not require external-egress consent.

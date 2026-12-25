@@ -20,3 +20,11 @@ yellowBackgroundColor = "#29241d"
 [client]
 # Hides the Deploy button. This is a local, single-user tool.
 toolbarMode = "minimal"
+
+[server]
+# Only this computer can open the app. It has no login.
+address = "localhost"
+
+[browser]
+# Send no usage statistics to Streamlit.
+gatherUsageStats = false

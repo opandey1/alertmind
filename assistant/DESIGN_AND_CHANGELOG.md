@@ -313,6 +313,8 @@ A review of the running app on 24 December found nine defects. They do not chang
 | 8 | The evaluator counted the six benign alerts in its technique score: 11/20 where `report.md` says 11/14. | Attack and benign alerts are scored separately. |
 | 9 | The default Ollama model was not the documented tag, and the look followed the computer's theme. | Default `llama3.1:8b`, a fixed theme, no Deploy button. |
 
+Added on the owner's decision: the app accepts connections only from this computer, and Streamlit's usage statistics are off. By default, other devices on the network could open the app, although it has no login.
+
 Tests: `tests/test_app_ui.py`. Screenshots with the mock provider: [triage](../evidence/ui/assistant-ui-triage-2026-12-25.png), [paste](../evidence/ui/assistant-ui-paste-2026-12-25.png), [evaluator](../evidence/ui/assistant-ui-evaluator-2026-12-25.png). The week-3 screenshots stay as they were.
 
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)

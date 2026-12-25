@@ -316,6 +316,14 @@ class ScreenTests(unittest.TestCase):
         self.assertIn('base = "dark"', config)
         self.assertIn('toolbarMode = "minimal"', config)
 
+    def test_app_stays_on_this_computer_and_sends_no_usage_statistics(self):
+        config = (ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+        for section, setting in (("server", 'address = "localhost"'),
+                                 ("browser", "gatherUsageStats = false")):
+            with self.subTest(section=section):
+                content = config.split(f"[{section}]\n")[1].split("\n[")[0]
+                self.assertIn(setting, content.splitlines())
+
 
 def widget_with(sequence, value):
     return next(item for item in sequence if item.value == value)
