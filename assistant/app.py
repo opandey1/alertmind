@@ -24,7 +24,7 @@ import streamlit as st
 from redact import redact_alert
 from views import apply_view
 from prompts import get_system_prompt, build_user_prompt
-from llm import call_llm, parse_response
+from llm import call_llm, display_endpoint, parse_response
 from schema import validate_output
 from scoring import score_alert, aggregate
 
@@ -60,6 +60,7 @@ def show_scores(title, rows, labels):
         column.metric(label, f"{counts[key]}/{len(rows)}")
 
 
+from paste_core import provider_endpoint
 from ui_helpers import show_alert_header, show_answer, without_broken_unicode
 
 
@@ -98,15 +99,17 @@ if provider != "mock":
             ),
             "anthropic": "(fixed)",
         }[provider]
+        # Both fields need a key. Their defaults follow what is typed, and without a key
+        # Streamlit would treat them as new fields and drop every second edit.
         if provider != "anthropic":
-            base = st.text_input("Base URL", value=default_base,
+            base = st.text_input("Base URL", value=default_base, key=f"base_url_{provider}",
                                  help="Ollama: http://localhost:11434/v1 · "
                                       "NVIDIA: https://integrate.api.nvidia.com/v1 · "
                                       "OpenAI: https://api.openai.com/v1")
             if base:
                 os.environ[base_var] = base.strip()
         existing = os.environ.get(key_var, "")
-        api_key = st.text_input(f"{key_var}", value="", type="password",
+        api_key = st.text_input(f"{key_var}", value="", type="password", key=f"api_key_{provider}",
                                 placeholder="already set from env/.env" if existing else "paste key")
         if api_key:
             os.environ[key_var] = api_key.strip()
@@ -128,7 +131,8 @@ st.sidebar.info("Every output is a **DRAFT**. The assistant takes **no action** 
 try:
     alerts = load_corpus(CORPUS)
 except Exception as e:
-    st.error(f"Could not load corpus at `{CORPUS}`: {e}")
+    st.error("Could not load the alert corpus.")
+    st.code(f"{CORPUS}\n{type(e).__name__}: {e}", language="text", wrap_lines=True)
     st.stop()
 by_id = {a["alert_id"]: a for a in alerts}
 
@@ -153,9 +157,10 @@ with rendered[0]:
         st.subheader(f"Redacted · {view} view (what the model receives)")
         st.json(viewed, expanded=False)
 
-    config = {"provider": provider, "model_requested": model, "view": view, "prompt_name": prompt_name}
+    config = {"provider": provider, "model_requested": model, "view": view, "prompt_name": prompt_name,
+              "endpoint": display_endpoint(provider_endpoint(provider))}
     if st.button("🤖 Triage with assistant", type="primary"):
-        with st.spinner(f"Calling {provider}/{model} …"):
+        with st.spinner("Calling the model …"):
             try:
                 raw = call_llm(provider, system, build_user_prompt(viewed), model)
                 ok, errors, out = validate_output(parse_response(raw))

@@ -63,14 +63,24 @@ def triage(reply, app=None):
         return click(app or start(), "🤖 Triage with assistant")
 
 
-def paste(reply, alert=PLANTED_SECRETS_ALERT):
+def paste(reply, alert=PLANTED_SECRETS_ALERT, app=None):
     """Run the Paste tab with one model reply: a text, or an exception to raise."""
-    app = start()
+    app = app or start()
     widget(app.text_area, "Alert JSON or plain text").set_value(json.dumps(alert))
     app.run(timeout=30)
     answer = reply if isinstance(reply, Exception) else (reply, {})
     with patch("paste_core.call_llm_meta", side_effect=[answer]):
         return click(app, "Run paste & inspect")
+
+
+def configure(provider, **fields):
+    """A new app with these sidebar settings. The caller restores os.environ."""
+    app = start()
+    widget(app.selectbox, "Provider").set_value(provider)
+    app.run(timeout=30)
+    for label, value in fields.items():
+        widget(app.text_input, label.replace("_", " ")).set_value(value)
+    return app.run(timeout=30)
 
 
 def elements(block):
@@ -123,6 +133,26 @@ class PlainTextTests(unittest.TestCase):
         # Streamlit shows the options of a select box as plain text.
         self.assertLessEqual(types_showing(app, PAYLOAD), PLAIN | {"selectbox"})
         self.assertIn(PAYLOAD, shown(app.text))
+
+    def test_model_name_and_endpoint_are_never_rendered_as_markdown(self):
+        value = f"`{PAYLOAD}`"  # Backticks would end a code span in a label.
+        for provider, base, run in (("ollama", "http://127.0.0.1:9/", triage),
+                                    ("ollama", "http://127.0.0.1:9/", paste),
+                                    ("openai", "https://external.example/", paste)):
+            with self.subTest(provider=provider, tab=run.__name__), patch.dict(os.environ), \
+                    patch("streamlit.spinner") as spinner:
+                app = configure(provider, Model=value, Base_URL=base + value)
+                self.assertIn(base + value, shown(app.text))  # In the Paste tab, before the call.
+                run(json.dumps(VALID), app=app)
+                self.assertEqual(len(app.exception), 0)
+                self.assertLessEqual(types_showing(app, value), PLAIN | {"text_input"})
+                self.assertNotIn(value, str(spinner.call_args_list))
+
+    def test_missing_corpus_is_reported_as_plain_text(self):
+        with patch.dict(os.environ, {"ALERTMIND_CORPUS": PAYLOAD}):
+            app = start()
+        self.assertIn("Could not load the alert corpus", shown(app.error))
+        self.assertEqual(types_showing(app, PAYLOAD), {"code"})
 
 
 class AnswerTests(unittest.TestCase):
@@ -237,6 +267,53 @@ class PasteStateTests(unittest.TestCase):
         self.assertIn("Request BLOCKED", shown(app.error))
         self.assertNotIn("model call failed", shown(app.error))
         self.assertFalse(has_draft(app))
+
+
+class EndpointStateTests(unittest.TestCase):
+    """The same model name on another server is another setting."""
+
+    def test_every_edit_of_a_connection_field_is_used(self):
+        for label, variable in (("Base URL", "OLLAMA_BASE_URL"), ("OLLAMA_API_KEY",) * 2):
+            with self.subTest(field=label), patch.dict(os.environ):
+                app = configure("ollama")
+                for value in ("http://127.0.0.1:1/v1", "http://127.0.0.1:2/v1", "http://127.0.0.1:3/v1"):
+                    widget(app.text_input, label).set_value(value)
+                    app.run(timeout=30)
+                    self.assertEqual(os.environ[variable], value)
+                    self.assertEqual(widget(app.text_input, label).value, value)
+
+    def test_another_provider_does_not_get_the_typed_url_and_key(self):
+        local, hosted = "http://127.0.0.1:1/v1", "https://hosted.example/v1"
+        with patch.dict(os.environ, {"OPENAI_BASE_URL": hosted, "OPENAI_API_KEY": "hosted-key"}):
+            app = configure("ollama")
+            for label, value in (("Base URL", local), ("OLLAMA_API_KEY", "local-key")):
+                widget(app.text_input, label).set_value(value)
+            app.run(timeout=30)
+            for provider, url in (("openai", hosted), ("ollama", local)):
+                widget(app.selectbox, "Provider").set_value(provider)
+                app.run(timeout=30)
+                self.assertEqual(widget(app.text_input, "Base URL").value, url)
+            used = [os.environ[f"{name}_{field}"] for name in ("OPENAI", "OLLAMA")
+                    for field in ("BASE_URL", "API_KEY")]
+            self.assertEqual(used, [hosted, "hosted-key", local, "local-key"])
+
+    def test_changed_base_url_marks_the_answer_until_it_is_restored(self):
+        first, other = "http://user:PW-IN-URL@127.0.0.1:11434/v1", "http://127.0.0.1:11435/v1"
+        for run, key in ((triage, "triage_result"), (paste, "paste_result")):
+            with self.subTest(tab=run.__name__), patch.dict(os.environ):
+                app = run(json.dumps(VALID), app=configure("ollama", Base_URL=first))
+                widget(app.text_area, DRAFT).set_value("EDITED BY ANALYST")
+                for base, changed in ((first, False), (other, True), (first, False)):
+                    widget(app.text_input, "Base URL").set_value(base)
+                    app.run(timeout=30)
+                    self.assertEqual("ettings" in shown(app.warning), changed)
+                    self.assertEqual(widget(app.text_area, DRAFT).value, "EDITED BY ANALYST")
+                    self.assertIn("ollama / llama3.1:8b · http://127.0.0.1:11434/v1 ·", shown(app.text))
+                    if run is paste:
+                        blocked = [widget(app.button, "Save one audit record").proto.disabled,
+                                   app.get("download_button")[0].proto.disabled]
+                        self.assertEqual(blocked, [changed, changed])
+                self.assertNotIn("PW-IN-URL", json.dumps(app.session_state[key]))
 
 
 class ScreenTests(unittest.TestCase):

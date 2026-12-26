@@ -65,7 +65,8 @@ def show_answer(output: dict, schema_valid, errors: list, config: dict, draft_ke
     config is the snapshot the answer was created with, not the current sidebar.
     """
     status = {True: "passed", False: "failed", None: "not run"}[schema_valid]
-    source = (f"{config['provider']} / {config['model_requested']} · {config['view']} view · "
+    where = "" if config["provider"] == "mock" else f"{config['endpoint']} · "
+    source = (f"{config['provider']} / {config['model_requested']} · {where}{config['view']} view · "
               f"{config['prompt_name']} prompt · schema check: {status}")
 
     if not schema_valid:

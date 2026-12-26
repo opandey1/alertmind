@@ -223,6 +223,45 @@ class ProviderPayloadTests(unittest.TestCase):
             ):
                 llm._openai("system", "user", "gpt-5.5")
 
+    def test_url_credentials_and_query_reach_no_error_and_no_record(self) -> None:
+        """Batch runs write both into audit logs, which are committed."""
+        base = "http://user:PW-IN-URL@127.0.0.1:9/v1"
+        for provider, variable in (("ollama", "OLLAMA_BASE_URL"), ("openai", "OPENAI_BASE_URL")):
+            for configured, error in (
+                    (base, f"cannot use {base}/chat/completions"),
+                    (base, "for http://user:PW-IN-%55RL@127.0.0.1:9/v1"),
+                    (base + "?key=PW-IN-URL", "with url: /v1?key=PW-IN-URL/chat/completions (refused)"),
+                    ("http://user:PW-IN-URL/@127.0.0.1:9/v1", "malformed: {}")):
+                with self.subTest(provider=provider, configured=configured, error=error), \
+                        patch.dict(os.environ, {variable: configured, "OPENAI_API_KEY": "k"}):
+                    raw = llm.provider_request_info(provider, "m")["url"]
+                    with patch.object(llm, "_post", side_effect=OSError(f"{error} {raw}")), \
+                            self.assertRaises(llm.ProviderError) as caught:
+                        llm.call_llm_meta(provider, "system", "user", "m")
+                    self.assertNotIn("PW-IN", str(caught.exception) + str(caught.exception.meta))
+                    with patch.object(llm, "_post", return_value=completion_response()):
+                        _, meta = llm.call_llm_meta(provider, "system", "user", "m")
+                    self.assertNotIn("PW-IN", str(meta))
+
+    def test_an_unusable_api_key_is_not_quoted_in_the_error(self) -> None:
+        for provider in ("ollama", "openai", "anthropic"):
+            # Only Anthropic sends the key alone, so only there a space comes first.
+            for key in ("KEY-MARKER\r\n", "KEY-MARKER\n", "KEY-MARKER\nx",
+                        " KEY-MARKER" if provider == "anthropic" else "\nKEY-MARKER"):
+                with self.subTest(provider=provider, key=key):
+                    with patch.dict(os.environ, {f"{provider.upper()}_API_KEY": key}), \
+                            self.assertRaises(llm.ProviderError) as caught:
+                        llm.call_llm_meta(provider, "system", "user", "m")
+                    self.assertIn("API key contains a line break", str(caught.exception))
+                    self.assertNotIn("KEY-MARKER", str(caught.exception) + str(caught.exception.meta))
+
+    def test_an_ordinary_endpoint_is_recorded_exactly(self) -> None:
+        for base in ("http://localhost:11434/v1", "http://[::1]:11434/v1", "http://127.0.0.1:11434/v1"):
+            with self.subTest(base=base), patch.dict(os.environ, {"OLLAMA_BASE_URL": base}), \
+                    patch.object(llm, "_post", return_value=completion_response()):
+                _, meta = llm.call_llm_meta("ollama", "system", "user", "m")
+                self.assertEqual(meta["request_config"]["endpoint"], base + "/chat/completions")
+
     def test_http_error_preserves_provider_message(self) -> None:
         response = Mock()
         response.ok = False

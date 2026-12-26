@@ -38,7 +38,7 @@ import math
 import re
 import time
 from contextlib import contextmanager
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from schema import ollama_json_schema
 
@@ -198,6 +198,27 @@ def timeout_override(seconds):
         _TIMEOUT_OVERRIDE = previous
 
 
+def display_endpoint(endpoint: str) -> str:
+    """Remove URL credentials before displaying or recording an endpoint."""
+    try:
+        p = urlsplit(endpoint)
+        host = p.hostname or ""
+        if ":" in host:  # An IPv6 address needs its brackets.
+            host = f"[{host}]"
+        if p.port:
+            host = f"{host}:{p.port}"
+        return urlunsplit((p.scheme, host, p.path, "", ""))
+    except Exception:
+        return "(invalid endpoint)"
+
+
+def _without_url_secrets(text: str, url: str) -> str:
+    """Errors reach audit logs and proofs. Quote the URL in them as display_endpoint does."""
+    text = text.replace(url, display_endpoint(url))
+    # The HTTP library also quotes re-encoded URLs, and the path and query alone.
+    return re.sub(r"(?<=://)[^/\s@]*@|\?[^\s'\")]+", "", text)
+
+
 def _server_error(response) -> str:
     """Return useful provider error text without exposing request headers."""
     try:
@@ -221,6 +242,9 @@ def _server_error(response) -> str:
 
 def _post(url, headers, payload):
     """POST with retry/backoff and actionable errors. Returns the response object."""
+    if any(re.search(r"^\s|[\r\n]", value) for value in headers.values()):
+        # The HTTP library's own error quotes the whole key, and errors reach audit logs.
+        raise RuntimeError("The API key contains a line break or starts with a space. Set it again.")
     delay = 1.0
     retries = _retries()
     timeout = _timeout_seconds()
@@ -320,7 +344,7 @@ def _api_root(base: str, variable: str) -> str:
     if root.endswith(("/chat/completions", "/responses")):
         raise RuntimeError(
             f"{variable} must stop at the API root (normally .../v1), not at "
-            f"an endpoint. Current value: {root}"
+            f"an endpoint. Current value: {display_endpoint(root)}"
         )
     return root
 
@@ -492,7 +516,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
     request_config = {
         "provider": "openai",
         "model_requested": model,
-        "endpoint": info["url"],
+        "endpoint": display_endpoint(info["url"]),
         "official_openai": info["official_openai"],
         "reasoning_model": reasoning_model,
         "token_parameter": info["token_parameter"],
@@ -515,7 +539,8 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
             payload,
         )
     except Exception as exc:  # timeout / connection / HTTP error
-        raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
+        raise ProviderError(_without_url_secrets(str(exc), info["url"]),
+                            meta={"request_config": request_config}) from exc
 
     # Extract metadata BEFORE validating content, so an empty-content failure
     # still reports usage/reasoning_tokens/finish_reason.
@@ -577,7 +602,7 @@ def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
     request_config = {
         "provider": "ollama",
         "model_requested": model,
-        "endpoint": info["url"],
+        "endpoint": display_endpoint(info["url"]),
         "token_parameter": info["token_parameter"],
         "token_budget": max_tokens,
         "temperature": temperature,
@@ -605,7 +630,8 @@ def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
             payload,
         )
     except Exception as exc:
-        raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
+        raise ProviderError(_without_url_secrets(str(exc), info["url"]),
+                            meta={"request_config": request_config}) from exc
 
     meta = _completion_meta(response)
     meta["request_config"] = request_config

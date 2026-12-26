@@ -315,7 +315,21 @@ A review of the running app on 24 December found nine defects. They do not chang
 
 Added on the owner's decision: the app accepts connections only from this computer, and Streamlit's usage statistics are off. By default, other devices on the network could open the app, although it has no login.
 
-Tests: `tests/test_app_ui.py`. Screenshots with the mock provider: [triage](../evidence/ui/assistant-ui-triage-2026-12-25.png), [paste](../evidence/ui/assistant-ui-paste-2026-12-25.png), [evaluator](../evidence/ui/assistant-ui-evaluator-2026-12-25.png). The week-3 screenshots stay as they were.
+The independent review on 26 December found three more defects (10 to 12). Four others turned up while they were being fixed.
+
+| # | Defect | Fix |
+|---|---|---|
+| 10 | The model name and the endpoint were still rendered as Markdown: in the progress message, in the notice about an external endpoint and in the loopback line. | Fixed labels. The values are shown with `st.text`. |
+| 11 | The proof is a Markdown file. An image in an alert, a model name or a provider error stayed active in it. | All variable text of the proof stands in fenced blocks. Escaping it is not enough: viewers disagree about where an escaped table cell ends. |
+| 12 | After a change of the Base URL alone, the old answer was not marked as outdated. | The endpoint is one of the compared settings. "Settings used" shows it. |
+| 13 | Every second edit of the Base URL or the API key was dropped. | Both fields have a fixed key. |
+| 14 | A password or key inside the Base URL reached error messages, the proof and the audit logs. | `llm.py` removes user name, password and query from the errors and from the recorded endpoint. |
+| 15 | An API key with a line break was quoted in full in the error message, and so in the proof and the audit logs. | `llm.py` refuses such a key before the call and does not quote it. |
+| 16 | With `OPENAI_BASE_URL` set and `OLLAMA_BASE_URL` unset, the consent check looked at another address than the one that is called. The app itself always sets both. | Both use the same order. |
+
+The committed runs contain no such password or key.
+
+Tests: `tests/test_app_ui.py`, `tests/test_paste_pipeline.py`, `tests/test_llm_providers.py`. Screenshots with the mock provider: [triage](../evidence/ui/assistant-ui-triage-2026-12-25.png), [paste](../evidence/ui/assistant-ui-paste-2026-12-25.png), [evaluator](../evidence/ui/assistant-ui-evaluator-2026-12-25.png). The week-3 screenshots stay as they were.
 
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)
 

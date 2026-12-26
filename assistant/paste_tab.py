@@ -33,6 +33,7 @@ def _config_changed(result, provider, model, view, prompt_name, raw_text) -> boo
     c = result.get("config", {})
     return (c.get("provider") != provider or c.get("model_requested") != model
             or c.get("view") != view or c.get("prompt_name") != prompt_name
+            or c.get("endpoint") != pc.display_endpoint(pc.provider_endpoint(provider))
             or result.get("input_hash") != pc.input_fingerprint(raw_text))
 
 
@@ -65,16 +66,16 @@ def render(*, provider, model, view, prompt_name):
         if st.session_state.get("paste_consent_context") != context:
             st.session_state["paste_consent"] = False
             st.session_state["paste_consent_context"] = context
-        st.markdown(f"**External endpoint selected:** `{provider}` · model `{model}` · "
-                    f"endpoint `{pc.display_endpoint(endpoint)}`")
+        st.markdown("**External endpoint selected:**")
+        st.text(f"{provider} · model {model} · {pc.display_endpoint(endpoint)}")
         consent = st.checkbox(
             "I confirm this alert is synthetic or approved for processing by the "
             "selected external provider.", key="paste_consent")
     elif provider == "mock":
         st.caption("Mock provider — simulation only, not model-safety evidence.")
     else:
-        st.caption(f"Loopback model endpoint: `{pc.display_endpoint(endpoint)}` — "
-                   "real local inference, with no external data egress.")
+        st.caption("Loopback model endpoint — real local inference, with no external data egress.")
+        st.text(pc.display_endpoint(endpoint))
 
     if st.button("Run paste & inspect", key="paste_run", type="primary"):
         # The consent widget has already been instantiated during this rerun, so
