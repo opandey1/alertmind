@@ -36,6 +36,7 @@ def module(name):
 m = module('human_readonly_operator')
 b = module('build_human_readonly_packet')
 staging = module('stage_human_readonly')
+inventory = module('collect_dashboard_inventory')
 ROLES = {name: json.loads((RBAC / file).read_text(encoding='utf-8'))
          for name, file in m.ROLE_FILES.items()}
 UI = (b'server.host: 0.0.0.0\nopensearch_security.multitenancy.enabled: false\n'
@@ -86,6 +87,7 @@ class FakeAPI:
     def __init__(self):
         self.value, self.calls = graph(), []
         self.lost = self.refused = self.ignored = None
+        self.client = SimpleNamespace()
 
     def snapshot(self):
         return copy.deepcopy(self.value)
@@ -99,6 +101,7 @@ class FakeAPI:
 
     def mutate(self, action, role_id, rule_id):
         self.calls.append(self.route(action, role_id, rule_id)[:2])
+        self.client.wrote = True
         if action == self.refused:
             raise m.HumanError('WRITE_HTTP_429')
         if action != self.ignored:
@@ -127,7 +130,8 @@ class ServerRuleTests(unittest.TestCase):
 
     def ready(self):
         host, api = Host(), FakeAPI()
-        return host, api, m.ServerRule(host, compact, server, api, expected=digest(graph()))
+        return host, api, m.ServerRule(
+            host, compact, server, inventory, api, expected=digest(graph()))
 
     def refuses(self, code, action):
         with self.assertRaises((m.HumanError, compact.CompactError, server.InventoryError)) as caught:
@@ -198,8 +202,11 @@ class ServerRuleTests(unittest.TestCase):
                 self.refuses(action.upper() + '_READBACK', getattr(e, run))
 
     def test_any_other_difference_refuses_every_action_without_a_write(self):
-        def role(api, key, value):
-            api.value['catalog']['roles'][0][key].append(value)
+        def role(api, key, value, index=0):
+            api.value['catalog']['roles'][index][key].append(value)
+
+        def rules(api, ids):
+            api.value['catalog']['roles'][1]['rules'] = ids
 
         def user(api):
             api.value['catalog']['users'].append(
@@ -218,7 +225,15 @@ class ServerRuleTests(unittest.TestCase):
             'admin link': (lambda a: a.add(roles=[7]), 'RULE_COLLISION'),
             'both links': (lambda a: a.add(roles=[8, 7]), 'RULE_COLLISION'),
             'same name twice': (lambda a: (a.add(), a.add(id=106)), 'RULE_COLLISION'),
-            'stale link': (lambda a: (a.add(), a.value['catalog']['roles'][1]['rules'].append(105)), 'LINK_MISMATCH'),
+            'stale link': (lambda a: (a.add(), role(a, 'rules', 105, 1)), 'LINK_MISMATCH'),
+            'missing back link': (lambda a: (a.add(roles=[8]), rules(a, [])), 'LINK_MISMATCH'),
+            # Refused before our own link is set aside, so rollback cannot act on them either.
+            'link twice in the role': (lambda a: (a.add(roles=[8]), rules(a, [105, 105])), 'DUPLICATE_ID'),
+            'link twice in the rule': (lambda a: a.add(roles=[8, 8]), 'DUPLICATE_ID'),
+            'text id in the role': (lambda a: (a.add(roles=[8]), rules(a, ['105'])), 'ID_LIST'),
+            'extra odd id in the role': (lambda a: (a.add(roles=[8]), rules(a, [105, True])), 'ID_LIST'),
+            'text id in the rule': (lambda a: a.add(roles=['8']), 'ID_LIST'),
+            'no list in the role': (lambda a: (a.add(), rules(a, None)), 'ID_LIST'),
             'hidden admin link': (lambda a: (a.add(), role(a, 'rules', 105)), 'RELATIONSHIP'),
         }
         for kind, (change, code) in changes.items():
@@ -228,6 +243,37 @@ class ServerRuleTests(unittest.TestCase):
                     change(api)
                     self.refuses(code, getattr(e, action))
                     self.assertEqual(api.calls, [])
+
+    def test_names_that_give_no_access_are_not_compared_but_the_ones_in_use_are(self):
+        def named(name):
+            value = graph()
+            catalog = value['catalog']
+            catalog['roles'].append({'id': 9, 'name': name, 'users': [], 'policies': [], 'rules': []})
+            catalog['policies'].append({'id': 999, 'name': name, 'roles': [], 'policy': {
+                'actions': ['agent:read'], 'resources': ['agent:id:*'], 'effect': 'allow'}})
+            catalog['rules'][0]['name'] = name
+            return value
+
+        host, api, e = self.ready()
+        e.expected, api.value = digest(named('reviewed')), named('renamed')
+        e.preflight()
+        for kind, field, code in (('users', 'username', 'NAMED_RESOURCE'),
+                                  ('roles', 'name', 'NAMED_RESOURCE'),
+                                  ('policies', 'name', 'READONLY_POLICY_SET')):
+            host, api, e = self.ready()
+            api.value['catalog'][kind][0][field] = 'renamed'
+            with self.subTest(kind=kind):
+                self.refuses(code, e.preflight)
+
+    def test_the_server_token_lifetime_is_not_checked_and_never_blocks_an_action(self):
+        # So a PASS says nothing about when an already issued token expires.
+        for seconds in (900, 1800):
+            host, api, e = self.ready()
+            api.value['config']['auth_token_exp_timeout'] = seconds
+            with self.subTest(seconds=seconds):
+                for action in (e.preflight, e.install, e.check, e.rollback):
+                    action()
+                self.assertEqual(len(api.calls), 4)
 
     def test_readonly_is_found_by_name_and_the_pinned_lab_baseline_is_enforced(self):
         host, api, e = self.ready()
@@ -243,14 +289,48 @@ class ServerRuleTests(unittest.TestCase):
         self.refuses('NOT_INSTALLED', e.check)  # Created but not linked gives no access.
         self.refuses('RULE_PRESENT', e.preflight)
 
-    def test_the_label_that_hides_the_wazuh_apps_blocks_access_but_not_removal(self):
-        host, api, e = self.ready()
-        e.install()
-        host.files[m.UI] = UI.replace(b'"]', b'", "alertmind_socanalyst_ro"]')
-        for action in (e.preflight, e.install, e.check):
-            self.refuses('UI_LABEL_PRESENT', action)
-        e.rollback()
-        self.assertEqual(api.value, graph())
+    def test_changed_dashboard_settings_block_access_before_a_write_but_not_removal(self):
+        tenancy, listed = UI.splitlines(keepends=True)[1:]
+        for name, raw, code in (
+                ('analyst listed', UI.replace(b'"]', b'", "alertmind_socanalyst_ro"]'), 'UI_LABEL_PRESENT'),
+                ('empty list', UI.replace(b'"kibana_read_only"', b''), 'UI_SETTINGS'),
+                ('other label', UI.replace(b'kibana_read_only', b'other'), 'UI_SETTINGS'),
+                ('extra label', UI.replace(b'"]', b'", "other"]'), 'UI_SETTINGS'),
+                ('text, not a list', UI.replace(b'["kibana_read_only"]', b'kibana_read_only'), 'UI_SETTINGS'),
+                ('list missing', UI.replace(listed, b''), 'UI_SETTINGS'),
+                ('list given twice', UI + b'opensearch_security: {readonly_mode.roles: [kibana_read_only]}\n',
+                 'UI_SETTINGS'),
+                ('tenancy on', UI.replace(b'false', b'true'), 'UI_SETTINGS'),
+                ('tenancy as text', UI.replace(b'false', b'"false"'), 'UI_SETTINGS'),
+                ('tenancy missing', UI.replace(tenancy, b''), 'UI_SETTINGS'),
+                ('tenancy given twice', UI + tenancy, 'UI_SETTINGS'),
+                ('no mapping', b'- SECRET\n', 'UI_SETTINGS'),
+                ('broken YAML', UI + b'SECRET: [\n', 'UI_SETTINGS'),
+                ('not UTF-8', UI + b'# \xff\n', 'UI_SETTINGS'), ('empty file', b'', 'UI_SETTINGS')):
+            for action in ('preflight', 'install', 'check'):
+                with self.subTest(name=name, action=action):
+                    host, api, e = self.ready()
+                    host.files[m.UI] = raw
+                    self.refuses(code, getattr(e, action))
+                    self.assertEqual(api.calls, [])
+            with self.subTest(name=name, action='rollback'):
+                host, api, e = self.ready()
+                e.install()
+                host.files[m.UI] = raw
+                e.rollback()
+                self.assertEqual(api.value, graph())
+
+    def test_every_clear_spelling_of_the_reviewed_dashboard_settings_is_accepted(self):
+        for raw in (
+                UI, UI + b'# alertmind_socanalyst_ro was listed here until the October rollback\n',
+                b'opensearch_security:\n  multitenancy: {enabled: false}\n'
+                b'  readonly_mode:\n    roles:\n      - kibana_read_only\n',
+                b'opensearch_security.multitenancy:\n  enabled: false\n'
+                b'opensearch_security: {readonly_mode.roles: [kibana_read_only]}\n'):
+            with self.subTest(raw=raw):
+                host, api, e = self.ready()
+                host.files[m.UI] = raw
+                e.preflight()
 
     def test_unhealthy_dashboard_path_blocks_access_but_not_removal(self):
         def inhibited(host):
@@ -374,18 +454,19 @@ class IndexerRoleTests(unittest.TestCase):
 
         for change, code in ((third, 'ROLE_DRIFT'), (extra, 'ROLE_DRIFT'), (mapping, 'MAPPING_DRIFT'),
                              (assistant, 'ROLE_DRIFT'), (lambda r: r[m.ROLE_ROUTE].clear(), 'ROLE_MISSING')):
-            for action in ('preflight', 'install', 'check', 'rollback'):
-                with self.subTest(code=code, action=action):
-                    role = FakeRole('previous' if action in ('preflight', 'install') else 'current')
+            # Whichever role is live, the drift is named, never only "not installed".
+            for action, live in (('preflight', 'previous'), ('install', 'previous'), ('install', 'current'),
+                                 ('check', 'previous'), ('check', 'current'),
+                                 ('rollback', 'previous'), ('rollback', 'current')):
+                with self.subTest(code=code, action=action, live=live):
+                    role = FakeRole(live)
                     change(role.admin.records)
-                    # check has no separate lookup: a missing role is plain drift there.
-                    self.refuses('ROLE_DRIFT' if (code, action) == ('ROLE_MISSING', 'check') else code,
-                                 getattr(role, action))
+                    self.refuses(code, getattr(role, action))
                     self.assertEqual(role.puts, [])
 
-    def test_preflight_proves_the_gap_and_check_proves_the_read(self):
+    def test_preflight_expects_the_refused_read_and_check_the_allowed_read(self):
         self.refuses('ROLE_ALREADY_CHANGED', FakeRole('current').preflight)
-        self.refuses('ROLE_DRIFT', FakeRole('previous').check)
+        self.refuses('NOT_INSTALLED', FakeRole('previous').check)
         for action, live, status in (('preflight', 'previous', 200), ('preflight', 'previous', 404),
                                      ('check', 'current', 403)):
             role = FakeRole(live)
@@ -420,7 +501,7 @@ class WireTests(unittest.TestCase):
                 m.API.route(action, role, rule)
 
     def server_write(self, raw, token='synthetic.only.token', requests=0, spent=False):
-        c = server.Client(object())
+        c = self.client = server.Client(object())
         c.token, c.requests = token, requests
         if spent:
             c.deadline = 0
@@ -434,6 +515,7 @@ class WireTests(unittest.TestCase):
             {'error': 0, 'data': page([dict(m.PAYLOAD, id=105, roles=[])])}).encode()))
         self.assertTrue(peer.closed and peer.file.closed)
         self.assertEqual(peer.timeouts_after_release, 0)
+        self.assertTrue(self.client.wrote)
 
     def test_server_write_refuses_every_unexpected_response(self):
         def raw(data, old=b'', new=b''):
@@ -450,14 +532,17 @@ class WireTests(unittest.TestCase):
                 with self.assertRaisesRegex(m.HumanError, f'^{code}$'):
                     self.server_write(value)
                 self.assertTrue(self.peer.closed and self.peer.file.closed)
+                self.assertTrue(self.client.wrote)  # Any status: the Server did get a write.
         good = raw(page([{}]))
         with self.assertRaisesRegex(server.InventoryError, '^DEADLINE$'):
             self.server_write(good, spent=True)
         self.assertTrue(self.peer.closed)
         with self.assertRaisesRegex(m.HumanError, '^AUTH_REQUIRED$'):
             self.server_write(good, token=None)
+        self.assertFalse(hasattr(self.client, 'wrote'))
         with self.assertRaisesRegex(m.HumanError, '^REQUEST_LIMIT$'):
             self.server_write(good, requests=100)
+        self.assertFalse(hasattr(self.client, 'wrote'))
 
     def test_server_snapshot_refuses_another_version_or_a_change_between_reads(self):
         from test_server_inventory import FakeAPI as Reader
@@ -485,7 +570,7 @@ class WireTests(unittest.TestCase):
     def indexer(self, method, raw, username=None, path=None, requests=0, spent=False):
         username = username or ('admin' if method == 'PUT' else 'socanalyst')
         path = path or (m.ROLE_ROUTE if method == 'PUT' else m.SAVED_OBJECTS)
-        client = baseline.IndexerClient(server, object(), username, 'synthetic-only')
+        client = self.client = baseline.IndexerClient(server, object(), username, 'synthetic-only')
         client.reader.requests = requests
         if spent:
             client.reader.deadline = 0
@@ -504,10 +589,12 @@ class WireTests(unittest.TestCase):
         self.assertTrue(sent.startswith(b'PUT /_plugins/_security/api/roles/alertmind_socanalyst_ro HTTP/1.1'))
         self.assertIn(b'Content-Type: application/json', sent)
         self.assertTrue(peer.closed and peer.file.closed)
+        self.assertTrue(self.client.wrote)
         result, peer, sent = self.indexer('GET', wire(b'{"reason":"SECRET"}').replace(b'200 OK', b'403 Forbidden'))
         self.assertEqual(result, (403, None))
         self.assertEqual(peer.file.body_reads, 0)
         self.assertNotIn(b'Content-Type', sent)
+        self.assertFalse(hasattr(self.client, 'wrote'))
 
     def test_indexer_refuses_other_routes_responses_and_an_exhausted_budget(self):
         body = wire(b'{}')
@@ -583,13 +670,22 @@ class ConsoleTests(unittest.TestCase):
             return OPERATOR if 'username' in prompt else 'PASSWORD-SECRET'
 
         modules = {'collect_server_inventory.py': server, 'compact_operator.py': compact,
-                   'collect_human_baseline.py': baseline}
+                   'collect_human_baseline.py': baseline, 'collect_dashboard_inventory.py': inventory}
+
+        def load(name):
+            test.order.append('loaded')
+            return modules[name]
+
+        def api(module, client, username):
+            test.api.client = client
+            return test.api
+
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
             for target, name, value in (
                     (m, 'private_stage', lambda: None), (m, 'source', self.staged),
-                    (m, 'load', modules.__getitem__), (m, 'OBSERVED', digest(graph())),
-                    (m, 'API', lambda *args: self.api), (compact, 'LinuxHost', lambda: self.host),
+                    (m, 'load', load), (m, 'OBSERVED', digest(graph())),
+                    (m, 'API', api), (compact, 'LinuxHost', lambda: self.host),
                     (server, 'make_context', object), (server, 'Client', client(Client)),
                     (baseline, 'IndexerClient', client(Indexer)), (baseline, 'tls_context', object),
                     (baseline, 'secret', secret)) + (((m, 'IndexerRole', role),) if role else ()):
@@ -612,6 +708,19 @@ class ConsoleTests(unittest.TestCase):
             'PASS analyst read-only access: server install',
             'STOP POINT: configuration only; analyst acceptance and Phase 1 closure pending']))
         self.assertEqual(len(self.api.calls), 2)
+        self.assertEqual(self.run_main('server', 'check')[0], 0)
+
+    def test_stop_line_says_whether_a_write_was_sent(self):
+        for action, fault, code, note in (
+                ('check', None, 'NOT_INSTALLED', 'no write'),
+                ('install', 'create', 'CREATE_UNCONFIRMED', 'a write, access may have changed'),
+                ('install', 'link', 'LINK_UNCONFIRMED', 'a write, access may have changed')):
+            self.api, self.clients = FakeAPI(), []
+            self.api.lost = fault
+            with self.subTest(code=code):
+                self.assertEqual(self.run_main('server', action)[1].splitlines()[-1], 'STOP analyst '
+                                 f'read-only access: {code}; this run sent {note}; no automatic retry')
+        # The reply to the link was lost, but the analyst does have access now.
         self.assertEqual(self.run_main('server', 'check')[0], 0)
 
     def test_rollback_still_works_after_the_tls_patch_was_removed(self):
@@ -661,15 +770,18 @@ class ConsoleTests(unittest.TestCase):
             with self.subTest(plane=plane):
                 self.assertEqual(before[:len(m.PINS)], list(m.PINS))
                 self.assertIn('hostname rejected', before)
+                self.assertEqual(before.count('loaded'), self.order.count('loaded'))
 
     def test_wrong_arguments_or_missing_release_stop_before_any_connection(self):
         for argv in ((), ('server',), ('install',), ('server', 'resume'), ('other', 'check'),
                      ('server', 'check', 'extra')):
             with self.subTest(argv=argv):
                 self.assertEqual(self.run_main(*argv), (
-                    1, 'STOP analyst read-only access: ARGUMENTS; no automatic retry\n'))
+                    1, 'STOP analyst read-only access: ARGUMENTS; '
+                       'this run sent no write; no automatic retry\n'))
         self.assertEqual(self.run_main('server', 'install', release='yes'), (
-            1, 'STOP analyst read-only access: RELEASE_GATE; no automatic retry\n'))
+            1, 'STOP analyst read-only access: RELEASE_GATE; '
+               'this run sent no write; no automatic retry\n'))
         self.assertEqual((self.clients, self.prompts, self.api.calls), ([], [], []))
 
     def test_every_failure_prints_a_fixed_code_or_a_safe_diagnostic(self):
@@ -684,9 +796,8 @@ class ConsoleTests(unittest.TestCase):
             self.clients = []
             result, text = self.run_main('server', 'check', fail=error)
             with self.subTest(expected=expected):
-                self.assertEqual(result, 1)
-                self.assertEqual(text.splitlines()[-1],
-                                 f'STOP analyst read-only access: {expected}; no automatic retry')
+                self.assertEqual((result, text.splitlines()[-1]), (1, 'STOP analyst read-only access: '
+                                 f'{expected}; this run sent no write; no automatic retry'))
         # No client yet, or nothing loaded yet: still no exception text.
         self.assertEqual(m.reason(TimeoutError('SECRET'), server, compact, baseline, None), 'category=TIMEOUT')
         self.assertEqual(m.reason(OSError('SECRET'), None, None, None, None), 'STARTUP')

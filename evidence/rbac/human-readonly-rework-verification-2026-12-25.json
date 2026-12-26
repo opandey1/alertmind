@@ -1,29 +1,30 @@
 {
   "schema": 1,
-  "date": "2026-12-25",
+  "date": "2026-12-26",
   "role": "author",
   "author": "Claude",
   "branch": "fix/rbac-human-readonly-rework",
   "base_commit": "a5617bd274d0cf68f3a1d90f719cffe188b60656",
-  "review_status": "awaiting-review",
+  "review_status": "awaiting re-review",
   "replaces": "October package 9a1c241, rejected on 2026-12-24",
+  "answers": "both approve-with-changes reviews of 2026-12-26, on 5f2543e and on c6c0ea1; this record replaces the ones in those commits",
   "scope": "one Wazuh Server rule linked to readonly, and one .kibana read block in the analyst Indexer role; no Dashboard file or service change",
   "vm_execution_by_author": false,
   "live_changes_authorized": false,
-  "owner_approval_of_kibana_read": "pending",
+  "owner_approval_of_kibana_read": "2026-12-25, three read actions on the alias only; not a release",
   "phase1_closed": false,
   "accepted_server_summary_sha256": "d3db272c808ddb23c7532530c096087a7b336481b6503bc783cf390111c4f046",
   "public_packet": {
-    "sha256": "2867e81bdb697bef71280e82a35b8062308eed33afdfc347760f072dadcea69b",
-    "bytes": 126039,
-    "source_count": 10,
-    "file_count_including_checksums": 11,
+    "sha256": "53754e8ba73da545732f4ba9de670acb27e23c78b99d9dfc5ba4870862601812",
+    "bytes": 136273,
+    "source_count": 11,
+    "file_count_including_checksums": 12,
     "deterministic_rebuild_equal": "Python 3.13.18 and 3.10.20 give the same bytes",
     "sources_lf_normalized": true,
     "files": [
       {
         "name": "human_readonly_operator.py",
-        "sha256": "40ce7e6f2851e06a9b057b8e70cea5ea843e442bbf2873f5cba8cb0b7ddeae29"
+        "sha256": "a51a2262cfdb56e3c040009bf1ce83bd791593b5e0a6f52da09155b1ed95a2e7"
       },
       {
         "name": "collect_server_inventory.py",
@@ -38,6 +39,11 @@
       {
         "name": "compact_operator.py",
         "sha256": "2200ccbe60fa347039ede8e7b627041056e21f2bdaed6755b7964e9529c48942",
+        "reused_unchanged": true
+      },
+      {
+        "name": "collect_dashboard_inventory.py",
+        "sha256": "feadd2da112b13def8d86bf03ab7f48102a2375b2b4ade158161168eb6bef8ca",
         "reused_unchanged": true
       },
       {
@@ -71,21 +77,22 @@
       },
       {
         "name": "SHA256SUMS",
-        "sha256": "0f488d07279f0d8fde6785db592438c6493ebb10416dd4e1cbed555e836ac49e"
+        "sha256": "0bd1706d3828cff637ef284d6c0a3b6d60532ff0c6c3b33bd539c330186e986d"
       }
     ]
   },
   "additional_review_scope_lf_sha256": {
-    "siem/rbac/stage_human_readonly.py": "d353738bbaf3ebdabcb2e612cbc27f3c794509b13c77840a9b01ba26ebb7c827",
+    "siem/rbac/stage_human_readonly.py": "f956a788ecabf406779eeb34a3f21c98f0d272ad16024a3e1e1f88b955af83ed",
     "siem/rbac/build_human_readonly_packet.py": "6d50766e5d3659faa12cc49e0797b844c9b2342923c44aab0d824406bb8c06c9",
     "siem/rbac/plan_socanalyst_readonly.py": "d8974e32579bb8a5bbda882bfea8052407a2b080f291f50d6a721551a30264e0",
-    "assistant/tests/test_human_readonly_package.py": "1f84ead9f3421f0de00056143e285542494205fcb51f127b829af1a175cc675b",
-    "docs/runbooks/rbac-human-readonly-deployment.md": "59d7543c25bdfe3194ed3fee4a5ca60d356c6fefe32ec0f26d51103ad6d89ffc"
+    "assistant/tests/test_human_readonly_package.py": "55320d7a51147490e9b38172297784603d9d914b94e44a3da326b40d106db4a5",
+    "docs/runbooks/rbac-human-readonly-deployment.md": "40fae472b473614172d8460c2d4be135fa6ffc1b6d717458933fc28be36af87d"
   },
   "unchanged_accepted_files_lf_sha256": {
     "siem/rbac/human_readonly_acceptance.js": "25b1a59a474eb94f566b794f0a1f0dd43d20bb6d0cc880a576b55838a6e9a2a8",
     "siem/rbac/SHA256SUMS": "70a354bfb6877304c108f85b155aed290c56f5e300cb320d60c21e82130f33a1",
-    "siem/rbac/HUMAN-BASELINE-SHA256SUMS": "28d8906511357cf1a8a263261a6f3d9db651f507a1616384e6b369167d635447"
+    "siem/rbac/HUMAN-BASELINE-SHA256SUMS": "28d8906511357cf1a8a263261a6f3d9db651f507a1616384e6b369167d635447",
+    "siem/rbac/SERVER-DASHBOARD-SHA256SUMS": "efa2cc94924d03aa121562ea3474cf7ae04683951903a5ae9d2248b0c50324d3"
   },
   "environment": {
     "platform": "disposable Linux container",
@@ -99,28 +106,32 @@
   },
   "results": {
     "focused_unittest": {
-      "test_human_readonly_package": 40,
+      "test_human_readonly_package": 44,
       "test_rbac_templates": 25,
       "test_human_baseline": 28,
       "test_socanalyst_readonly_preview": 6,
       "status": "PASS"
     },
     "full_unittest_container": {
-      "discovered": 1470,
-      "passed": 1461,
+      "discovered": 1474,
+      "passed": 1465,
       "skipped": 3,
       "failed": 6,
       "note": "the same 6 native file-lock tests fail on unmodified a5617bd; this container has no OFD locks"
     },
-    "full_unittest_linux_kernel": "run after the commit; see the HANDOFF entry of 25 December 2026",
-    "windows_like_run": "CRLF checkout, cp1252 default encoding, Linux-only modules and functions hidden: 113 focused tests run, 111 OK and 2 Linux staging tests skipped; same packet digest",
+    "full_unittest_linux_kernel": "run after the commit; see the HANDOFF entry of 26 December 2026",
+    "windows_like_run": "CRLF checkout, cp1252 default encoding, Linux-only modules and functions hidden: 108 tests in five focused files run, 106 OK and 2 Linux staging tests skipped; same packet digest",
     "frozen_evidence_verifier": "PASS",
     "git_diff_check": "PASS",
     "guards_neutralised_one_at_a_time": {
-      "operator": "39 of 39 caught",
+      "operator": "41 of 41 caught",
       "stager": "11 of 15 caught; the other 4 repeat a check that a later line also makes"
     },
-    "logic_changes_one_at_a_time": "36 of 36 caught"
+    "logic_changes_one_at_a_time": "54 of 54 caught",
+    "every_field_changed_one_at_a_time": {
+      "server": "answers of the real 4.14.7 API: 946 changes; 288 not refused: names of other roles, policies and rules, the token lifetime, the copy of roles and policies in the administrator record of /security/users/me, one repeated list entry",
+      "indexer": "test fixture only: 124 changes; 27 not refused: password hashes, reserved/hidden/static flags, unknown extra fields, action groups that still contain only reads"
+    }
   },
   "sandbox_rehearsal": {
     "whole_window": "the bash blocks of runbook steps 3 to 6, executed as written from the October state: PASS",
@@ -131,7 +142,7 @@
       "check": 17,
       "rollback": 49
     },
-    "interruptions": "32 SIGKILL moments in server install and rollback, 26 of them during the action; left the rule absent, unlinked or linked; the same command then finished correctly 32 of 32 times",
+    "interruptions": "32 SIGKILL moments in server install and rollback, 24 of them during the action; left the rule absent, unlinked or linked; the same command then finished correctly 32 of 32 times",
     "foreign_changes_refused_without_a_write": [
       "extra rule",
       "extra rule linked to readonly",
@@ -151,15 +162,52 @@
       "discover": "opens; agents 001 and 002 only",
       "saved_dashboards": "both open",
       "page_write_at_login": "PUT /api/saved_objects/index-pattern/... refused with HTTP 403",
-      "page_setting_write": "POST /api/opensearch-dashboards/settings refused with HTTP 403"
+      "page_setting_write": "POST /api/opensearch-dashboards/settings refused with HTTP 403 on 25 December; not sent in the runs of 26 December",
+      "expected_notices": [
+        "Default API has been updated",
+        "Selected API has been updated",
+        "Could not get upgrade tasks: Permission denied (the built-in readonly role has no task_status policy)"
+      ]
     },
-    "password_change_during_an_open_analyst_session": "agent reads, saved objects and a new Server token were all refused"
+    "password_change_during_an_open_analyst_session": "25 December: agent reads, saved objects and a new Server token were refused through the Dashboard; stand-in Indexer, no guarantee for a token that is already issued",
+    "wrong_dashboard_settings_on_the_real_file": {
+      "variants": [
+        "empty list",
+        "replacement label",
+        "extra label",
+        "October label",
+        "multitenancy on",
+        "list missing",
+        "multitenancy missing",
+        "list set twice"
+      ],
+      "result": "preflight, install and check stopped without a write 24 of 24 times; rollback worked with each file",
+      "role_name_in_a_comment": "preflight passes"
+    },
+    "multitenancy_value_off_or_no": "the real Dashboard 4.14.7 does not start with either value",
+    "lost_replies": "replies to create, link, unlink, delete and both role writes dropped after the server had answered: each named *_UNCONFIRMED with \"this run sent a write\"; check then showed the real state; the same command finished 6 of 6 times",
+    "server_token_issued_before_the_unlink": {
+      "accepted_before_expiry": "158 of 240 calls, spread over the whole 900 seconds, each returning all 3 agents",
+      "accepted_after_expiry": "0 of 32 calls",
+      "token_lifetime": "auth_token_exp_timeout was 900 seconds, the default. It can be changed, the operator does not check it, and the lab value is not recorded. With 1800 seconds all four actions passed and a token carried a lifetime of 1800 seconds",
+      "cause": "framework/wazuh/rbac/utils.py: one event for two authentication processes with separate caches; unchanged in 4.14.12, fixed upstream in 5.0.0 (#35043)",
+      "open_analyst_page": "lost the agents after one or two refreshes in 4 of 4 runs, when the Dashboard fetched a new token without a role"
+    },
+    "changed_role_mapping": "stand-in Indexer, with the previous and with the current role live: check, install and rollback each stopped with MAPPING_DRIFT, no role write"
+  },
+  "public_vulnerability_note": {
+    "id": "CVE-2026-74037",
+    "fixed_in": "4.14.8",
+    "condition": "run_as user without a static role",
+    "met_in_this_lab": false,
+    "evidence": "an untouched 4.14.7 access database, read with the lab certificate pin, gives the pinned lab digest; in it wazuh-wui holds the administrator role"
   },
   "not_proven": [
     "a real Indexer, real systemd, Firefox and the live VM",
-    "Windows and hosted CI runs of the new tests",
-    "PowerShell blocks of the runbook: unchanged from October apart from one message, not executed",
+    "Windows and hosted CI runs of the changed tests; the reviewer ran c6c0ea1 on Windows without a failure",
+    "PowerShell blocks of the runbook: unchanged since c6c0ea1, parsed by the reviewer, not executed",
     "any live installation, acceptance, rollback or restoration of this package",
+    "the exact read-only list in the live Dashboard file and the token lifetime of the live Server",
     "independent approval or execution release"
   ]
 }

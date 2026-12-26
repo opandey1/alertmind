@@ -5,12 +5,13 @@ Two independent changes, each with preflight, install, check and rollback:
   indexer  one added block in the existing Indexer role: read saved objects
 Nothing else is written: no Dashboard file, service, user, policy or credential.
 Nothing is stored on disk. Each action reads the complete live state, refuses
-any other difference from the reviewed baseline, and writes only what is still
+any grant that differs from the reviewed baseline, and writes only what is still
 missing. After an interruption, the same action continues from the real state.
 """
 import copy
 import hashlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,7 @@ PINS = {
     'collect_server_inventory.py': '96e64194cbed95a5cd8526e9f76c7f38432c8061c29f9fe1c8d7239a340a030e',
     'collect_human_baseline.py': '88700ba48990af11311643a0eb115eb34606a854893fe90fd167b269a560f3f1',
     'compact_operator.py': '2200ccbe60fa347039ede8e7b627041056e21f2bdaed6755b7964e9529c48942',
+    'collect_dashboard_inventory.py': 'feadd2da112b13def8d86bf03ab7f48102a2375b2b4ade158161168eb6bef8ca',
     'indexer-role_socanalyst_ro.json': 'f016fcfa9af1fbbd090525297cf2d77416e6df8b8050c9d195dcab1ffb54a2e0',
     'indexer-role_socanalyst_ro_saved_objects.json': 'f944a221327d9f3bf0eadf9602b5d782e389f571f09be5918cb60f6cd347a3c1',
     'indexer-role-mapping_socanalyst_ro.json': '2e4b1f7d73db8fca1924f96c42cfd49700228ae1f2faa5d9c21bb2541764a168',
@@ -130,6 +132,7 @@ class API:
                        'Authorization': 'Bearer ' + c.token}
             if body is not None:
                 headers['Content-Type'] = 'application/json'
+            c.wrote = True  # From here on the change may be real, whatever comes back.
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             need(response.status == 200, f'WRITE_HTTP_{response.status}')
@@ -158,23 +161,26 @@ def own_rule(server, snapshot, username, expected):
     need(len(matches) <= 1, 'RULE_COLLISION')
     owned = matches[0] if matches else None
     if owned is not None:
+        # Both ID lists must be clean first. A repeated ID would vanish with our own link.
+        links, linked = server.identifiers(owned['roles']), server.identifiers(readonly['rules'])
         need(type(owned['id']) is int and 100 <= owned['id'] < 2**31 and
-             owned['rule'] == PREDICATE and owned['roles'] in ([], [readonly['id']]),
-             'RULE_COLLISION')
-        need((owned['id'] in readonly['rules']) == bool(owned['roles']), 'LINK_MISMATCH')
+             owned['rule'] == PREDICATE and links in ([], [readonly['id']]), 'RULE_COLLISION')
+        need((owned['id'] in linked) == bool(links), 'LINK_MISMATCH')
         catalog['rules'].remove(owned)
-        readonly['rules'] = [i for i in readonly['rules'] if i != owned['id']]
+        readonly['rules'] = [i for i in linked if i != owned['id']]
     summary = server.summarize(catalog, value['me'], value['processed'], value['config'], username)
     summary['two_pass_observation_equal'] = True
-    # The digest covers every rule predicate, link, role, user, policy and ID.
+    # The digest covers every ID, link, user, rule condition and policy content. It does
+    # not cover the names of other roles, policies and rules, or the token lifetime.
     need(server.digest(summary) == expected, 'BASELINE_CHANGED')
     return readonly['id'], owned
 
 
 class ServerRule:
     """The analyst's Dashboard login gets the built-in readonly role on the Server."""
-    def __init__(self, host, compact, server, api, expected):
-        self.h, self.t, self.s, self.api, self.expected = host, compact, server, api, expected
+    def __init__(self, host, compact, server, inventory, api, expected):
+        self.h, self.t, self.s, self.i = host, compact, server, inventory
+        self.api, self.expected = api, expected
 
     def dashboard(self):
         """The analyst's path must be the reviewed one before access is given."""
@@ -184,9 +190,19 @@ class ServerRule:
         for unit in ('wazuh-indexer', 'wazuh-manager', 'filebeat', 'wazuh-dashboard'):
             state = h.run(['/usr/bin/systemctl', 'show', unit, '--property=ActiveState', '--value'])
             need(state.strip() == b'active', 'SERVICE_HEALTH')
-        # A role listed in readonly_mode.roles loses every app except Home and
-        # Dashboards. The analyst's role must not appear in this file at all.
-        need(ROLE.encode() not in h.read(UI, root=False), 'UI_LABEL_PRESENT')
+        self.settings(h.read(UI, root=False))
+
+    def settings(self, raw):
+        """Exactly the reviewed read-only list and tenancy, each given once."""
+        try:
+            values = self.i.load_config(types.SimpleNamespace(open=lambda mode: io.BytesIO(raw)))
+            roles, tenancy = (self.i.resolve_setting(values, 'opensearch_security.' + name)
+                              for name in ('readonly_mode.roles', 'multitenancy.enabled'))
+        except Exception:  # The file holds secrets, and a parser error can quote them.
+            raise HumanError('UI_SETTINGS') from None
+        # A listed role loses every app except Home and Dashboards.
+        need(not (type(roles) is list and ROLE in roles), 'UI_LABEL_PRESENT')
+        need(roles == ['kibana_read_only'] and tenancy is False, 'UI_SETTINGS')
 
     def state(self):
         return own_rule(self.s, self.api.snapshot(), self.api.username, self.expected)
@@ -257,6 +273,7 @@ class IndexerRole:
                        'Connection': 'close'}
             if body is not None:
                 headers['Content-Type'] = 'application/json'
+                client.wrote = True  # From here on the change may be real, whatever comes back.
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             if response.status != 200:
@@ -283,7 +300,7 @@ class IndexerRole:
         raise HumanError('ROLE_DRIFT')
 
     def verify(self, name):
-        """Roles, mappings, users, own_index and action groups, exactly and twice."""
+        """The reviewed roles, mappings, user grants and own_index; only read actions."""
         expected = dict(self.expected)
         expected['socanalyst'] = dict(expected['socanalyst'], role=self.roles[name])
         self.b.administrative_baseline(self.admin, expected, self.preserved)
@@ -316,7 +333,9 @@ class IndexerRole:
         self.change('current')
 
     def check(self):
-        self.verify('current')
+        live = self.live()
+        self.verify(live)  # Only an otherwise reviewed state may be called "not installed".
+        need(live == 'current', 'NOT_INSTALLED')
         self.analyst_access(readable=True)
 
     def rollback(self):
@@ -343,7 +362,7 @@ def public_host_id(host, compact):
     return host_id
 
 
-def server_plane(action, host, compact, server, baseline, opened):
+def server_plane(action, host, compact, server, baseline, inventory, opened):
     # Rollback needs no Dashboard file, so a changed one cannot block it.
     host_id = None if action == 'rollback' else public_host_id(host, compact)
     client = server.Client(server.make_context(), diagnostics=True)
@@ -355,7 +374,7 @@ def server_plane(action, host, compact, server, baseline, opened):
     password = baseline.secret('Existing SERVER administrator password: ')
     client.deadline = time.monotonic() + 240
     client.authenticate(username, password)
-    rule = ServerRule(host, compact, server, API(server, client, username), OBSERVED)
+    rule = ServerRule(host, compact, server, inventory, API(server, client, username), OBSERVED)
     getattr(rule, action)()
     if host_id is not None:
         print('PUBLIC Server host ID for reviewed acceptance: ' + host_id)
@@ -403,21 +422,26 @@ def main(argv=None):
         private_stage()
         for name in PINS:
             source(name)
-        server, compact, baseline = map(load, ('collect_server_inventory.py',
-                                               'compact_operator.py', 'collect_human_baseline.py'))
+        server, compact, baseline, inventory = map(load, (
+            'collect_server_inventory.py', 'compact_operator.py',
+            'collect_human_baseline.py', 'collect_dashboard_inventory.py'))
         host = compact.LinuxHost()  # Disables core dumps, establishes private umask.
         need(input('Type REVIEWED-RELEASED-HUMAN only for this separately approved action: ')
              == 'REVIEWED-RELEASED-HUMAN', 'RELEASE_GATE')
         if plane == 'server':
-            server_plane(action, host, compact, server, baseline, opened)
+            server_plane(action, host, compact, server, baseline, inventory, opened)
         else:
             indexer_plane(action, server, baseline, opened)
         print('PASS analyst read-only access: ' + plane + ' ' + action)
         print('STOP POINT: configuration only; analyst acceptance and Phase 1 closure pending')
         return 0
     except (Exception, KeyboardInterrupt) as error:
+        # A lost reply can hide a write that worked. A STOP never means "no access".
+        wrote = any(getattr(client, 'wrote', False) for client in opened)
         print('STOP analyst read-only access: ' +
               reason(error, server, compact, baseline, opened[-1] if opened else None) +
+              ('; this run sent a write, access may have changed' if wrote else
+               '; this run sent no write') +
               '; no automatic retry')
         return 1
     finally:
