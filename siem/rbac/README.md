@@ -28,16 +28,16 @@ approved index namespace, DLS query, canonical principal/role names and the
 non-secret enrollment fingerprints current when agent IDs `001` and `002`
 were approved. Re-enrollment invalidates that binding until reviewed again.
 
-### Analyst read-only access — current package, 25 December 2026
+### Analyst read-only access — current package, 26 December 2026
 
 [`human_readonly_operator.py`](human_readonly_operator.py) installs, checks and
 removes two changes: one Wazuh Server rule linked to the built-in `readonly`
 role, and one read-only block for `.kibana` in `alertmind_socanalyst_ro`. It
-stores nothing on disk and does not touch a Dashboard file or service.
+stores nothing on disk and does not change a Dashboard file or service.
 [`build_human_readonly_packet.py`](build_human_readonly_packet.py) and
 [`stage_human_readonly.py`](stage_human_readonly.py) build and stage the public
 packet. Follow the [runbook](../../docs/runbooks/rbac-human-readonly-deployment.md).
-It awaits focused review and an owner release. It replaces the October package,
+It awaits focused re-review and an owner release. It replaces the October package,
 which also added the role to the Dashboard read-only list and so hid the Wazuh
 pages from the analyst.
 

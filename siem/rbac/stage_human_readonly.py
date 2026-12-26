@@ -10,7 +10,7 @@ import stat
 
 ROOT = Path('/root/alertmind-broker-tls-compact/human-readonly-v2-stage')
 NAMES = ('human_readonly_operator.py', 'collect_server_inventory.py',
-         'collect_human_baseline.py', 'compact_operator.py',
+         'collect_human_baseline.py', 'compact_operator.py', 'collect_dashboard_inventory.py',
          'indexer-role_socanalyst_ro.json', 'indexer-role_socanalyst_ro_saved_objects.json',
          'indexer-role-mapping_socanalyst_ro.json', 'indexer-role_assistant_alerts_ro.json',
          'indexer-role-mapping_assistant_alerts_ro.json', 'scope-contract.json', 'SHA256SUMS')
