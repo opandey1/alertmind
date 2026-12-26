@@ -79,7 +79,7 @@ assistant/
 ├── requirements-ci.lock                  # hash-pinned Python 3.12 linux set used by offline CI
 ├── README.md · DESIGN_AND_CHANGELOG.md   # design decisions, review log, Q&A
 │
-├── tests/               # 1514 unittest methods across 81 files
+├── tests/               # 1522 unittest methods across 81 files
 │   ├── test_redact.py            # redaction proof (plants secrets, asserts none leak)
 │   ├── test_redaction_trace.py   # trace masks values; proof and production paths cannot diverge
 │   ├── test_injection.py         # recorded injection scenario (mock + real provider)
@@ -126,7 +126,7 @@ assistant/
 ```bash
 cd assistant
 pip install -r requirements.txt
-python -m unittest discover -s tests -p "test_*.py"   # full suite — 1514 tests
+python -m unittest discover -s tests -p "test_*.py"   # full suite — 1522 tests
 python tests/test_redact.py                       # redaction proof (non-zero exit if a secret leaks)
 python tests/test_injection.py                    # recorded injection scenario (mock)
 python runner.py --provider mock --view operational
@@ -242,6 +242,11 @@ python preflight.py --provider openai --model gpt-5.5-2026-04-23
 ```
 Preflight resolves the URL/key/model, lists available models, and does one tiny call with a
 short timeout — so a misconfiguration fails in ~20s instead of hanging 300s per alert.
+
+**A key belongs to its address.** The app sends an API key only to the scheme, host and port
+it was given for. A key from the shell or `.env` goes only to the Base URL set there, or to
+the default one, so set both together. A typed key goes only to the address that was set when
+it was typed. What is typed counts for one browser session. Reloading the page forgets it.
 
 **Model name + performance notes:**
 - Use the **exact** Ollama tag (`ollama list` / `GET /v1/models`): `llama3.1:8b`, or `llama4:latest` — *with a colon*. `llama4-latest` (hyphen) returns a 404.

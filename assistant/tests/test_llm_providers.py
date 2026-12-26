@@ -260,6 +260,24 @@ class ProviderPayloadTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint):
                 self.assertEqual(llm.display_endpoint(endpoint), "(invalid endpoint)")
 
+    def test_a_key_is_only_found_for_its_own_origin(self) -> None:
+        typed = {"openai": "https://c.example/v1", ("openai", "https://b.example:8443"): "key-b",
+                 ("openai", None): "typed-for-no-address", ("ollama", "https://c.example:443"): "other-provider"}
+        self.addCleanup(llm.TYPED.reset, llm.TYPED.set(typed))
+        environment = {"OPENAI_BASE_URL": " https://a.example/v1 ", "OPENAI_API_KEY": "start-key"}
+        for url, key in (
+                ("https://a.example/v1", "start-key"), ("HTTPS://A.EXAMPLE:443/other/path", "start-key"),
+                ("https://a.example:0443", "start-key"), ("https://a.example:0/v1", "start-key"),
+                ("http://a.example/v1", None), ("https://a.example:444/v1", None), ("https://a.example.org/v1", None),
+                ("https://b.example:8443/v1", "key-b"), ("https://b.example/v1", None), ("https://c.example/v1", None),
+                ("https://user@a.example/v1", None), ("https://a.example/v1?x", None), ("a.example", None), ("", None)):
+            with self.subTest(url=url), patch.dict(os.environ, environment):
+                self.assertEqual(llm.api_key("openai", url), key)
+        with patch.dict(os.environ, environment), patch.object(llm.requests, "post") as post, \
+                self.assertRaisesRegex(RuntimeError, "not set for https://c.example:443"):
+            llm.call_llm_meta("openai", "system", "user", "m")
+        post.assert_not_called()
+
     def test_errors_of_the_http_library_are_recorded_by_name_only(self) -> None:
         """Their texts quote addresses, headers and proxy settings."""
         library = llm.requests.exceptions

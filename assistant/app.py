@@ -24,7 +24,7 @@ import streamlit as st
 from redact import redact_alert
 from views import apply_view
 from prompts import get_system_prompt, build_user_prompt
-from llm import START_ENV, call_llm, display_endpoint, parse_response
+from llm import TYPED, api_key, base_url, call_llm, display_endpoint, environment_url, origin, parse_response
 from schema import validate_output
 from scoring import score_alert, aggregate
 
@@ -60,13 +60,20 @@ def show_scores(title, rows, labels):
         column.metric(label, f"{counts[key]}/{len(rows)}")
 
 
-def use_typed_key(variable, field):
-    """Use the API key that was typed. A cleared field goes back to the shell or .env."""
-    key = st.session_state[field].strip() or START_ENV.get(variable)
-    if key:
-        os.environ[variable] = key
-    else:
-        os.environ.pop(variable, None)
+def typed_origins(provider):
+    """The origin of the Base URL in the last run of this script, and of the one in the field now."""
+    before = st.session_state["connection"].get(provider, "")
+    now = st.session_state.get(f"base_url_{provider}", before)
+    return [origin(url.strip() or environment_url(provider)) for url in (before, now)]
+
+
+def keep_typed_key(provider, field):
+    """Keep a typed API key for the address that was already set when it was typed."""
+    before, now = typed_origins(provider)
+    key = st.session_state[field].strip()
+    # If the address changed in the same step, nobody knows which one the key was meant for.
+    if before == now or not key:
+        st.session_state["connection"][provider, before] = key
 
 
 from paste_core import provider_endpoint
@@ -88,6 +95,8 @@ model = st.sidebar.text_input("Model", value=default_model)
 
 # --- connection settings (API key / base URL) ---
 # Precedence: what you type here > shell env var > .env file (loaded by llm.py).
+# What is typed counts for this browser session only.
+typed = st.session_state.setdefault("connection", {})
 if provider != "mock":
     with st.sidebar.expander("🔑 Connection", expanded=False):
         key_var = {
@@ -95,29 +104,29 @@ if provider != "mock":
             "openai": "OPENAI_API_KEY",
             "ollama": "OLLAMA_API_KEY",
         }[provider]
-        base_var = {
-            "openai": "OPENAI_BASE_URL",
-            "ollama": "OLLAMA_BASE_URL",
-        }.get(provider)
-        start_base = START_ENV.get(base_var) or {
-            "ollama": "http://localhost:11434/v1",
-            "openai": "https://api.openai.com/v1",
-        }.get(provider)
         # Both fields need a key. Their defaults follow what is typed, and without a key
         # Streamlit would treat them as new fields and drop every second edit.
+        key_field = f"api_key_{provider}"
+        before, now = typed_origins(provider)
+        if before != now and st.session_state.get(key_field):
+            st.session_state[key_field] = ""  # The key in this field was for the old address.
         if provider != "anthropic":
-            base = st.text_input("Base URL", value=os.environ.get(base_var) or start_base,
-                                 key=f"base_url_{provider}", placeholder=start_base,
+            start = environment_url(provider)
+            base = st.text_input("Base URL", value=typed.get(provider) or start,
+                                 key=f"base_url_{provider}", placeholder=start,
                                  help="Ollama: http://localhost:11434/v1 · "
                                       "NVIDIA: https://integrate.api.nvidia.com/v1 · "
-                                      "OpenAI: https://api.openai.com/v1")
-            os.environ[base_var] = base.strip() or start_base
-        existing = os.environ.get(key_var, "")
-        st.text_input(f"{key_var}", value="", type="password", key=f"api_key_{provider}",
-                      placeholder="already set" if existing else "paste key",
-                      on_change=use_typed_key, args=(key_var, f"api_key_{provider}"))
-        src = "NOT SET" if not existing else "env/.env" if existing == START_ENV.get(key_var) else "typed here"
-        if provider == "ollama" and not existing:
+                                      "OpenAI: https://api.openai.com/v1 · "
+                                      "A new address needs its own API key.")
+            typed[provider] = base.strip()
+        # A copy, because an edit starts a new run while a slow call of this one still goes on.
+        TYPED.set(dict(typed))
+        key = api_key(provider, base_url(provider))
+        st.text_input(f"{key_var}", value="", type="password", key=key_field,
+                      placeholder="already set" if key else "paste key",
+                      on_change=keep_typed_key, args=(provider, key_field))
+        src = "NOT SET for this address" if not key else "typed here" if typed.get((provider, now)) else "env/.env"
+        if provider == "ollama" and not key:
             st.caption("Ollama needs no key.")
         else:
             st.caption(f"Key source: **{src}**")

@@ -16,13 +16,12 @@ This module has no Streamlit dependency, so the whole pipeline is unit-testable.
 """
 import datetime as _dt
 import json
-import os
 import re
 from urllib.parse import urlsplit
 
 import injection
 from audit import short_sha
-from llm import call_llm_meta, display_endpoint, parse_response
+from llm import base_url, call_llm_meta, display_endpoint, parse_response
 from prompts import build_user_prompt, get_system_prompt
 from redact import redact_alert_with_trace
 from schema import validate_output
@@ -37,18 +36,7 @@ HOSTED_PROVIDERS = {"openai", "anthropic"}  # compatibility; use requires_egress
 
 def provider_endpoint(provider: str) -> str:
     """Return the effective provider endpoint used for egress classification."""
-    defaults = {
-        "mock": "local://mock",
-        "ollama": "http://localhost:11434/v1",
-        "openai": "https://api.openai.com/v1",
-        "anthropic": "https://api.anthropic.com/v1",
-    }
-    endpoint = defaults.get(provider, "")
-    # The same order as in llm.py: Ollama falls back to OPENAI_BASE_URL.
-    for name in {"openai": ("OPENAI_BASE_URL",),
-                 "ollama": ("OPENAI_BASE_URL", "OLLAMA_BASE_URL")}.get(provider, ()):
-        endpoint = os.environ.get(name, endpoint)
-    return endpoint
+    return base_url(provider)
 
 
 def _is_loopback_endpoint(endpoint: str) -> bool:

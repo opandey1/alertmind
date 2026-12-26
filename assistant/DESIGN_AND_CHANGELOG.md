@@ -132,7 +132,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 | `ALERTMIND_OPENAI_REASONING_EFFORT` | *(unset)* | GPT-5/o-series reasoning effort. Unset = the model's vendor default applies (gpt-5.5: **medium**; supports `none|low|medium|high|xhigh`). Setting it changes the inference configuration and must be disclosed in any comparison. Reasoning tokens consume `ALERTMIND_MAX_TOKENS`. |
 | `ALERTMIND_CORPUS` / `ALERTMIND_TIMING` | relative paths | Streamlit input paths |
 
-**Precedence:** Streamlit sidebar input > shell env var > `.env` file. A cleared sidebar field goes back to the next one. `.env` is gitignored.
+**Precedence:** Streamlit sidebar input > shell env var > `.env` file. A cleared sidebar field goes back to the next one. An API key is only used for its own address: scheme, host and port. `.env` is gitignored.
 
 ### 5.3 Provider endpoints
 
@@ -327,8 +327,9 @@ The independent review on 26 December found three more defects (10 to 12). Four 
 | 15 | An API key with a line break was quoted in full in the error message, and so in the proof and the audit logs. | `llm.py` refuses such a key before the call and does not quote it. `preflight.py` prints only the name of the error. |
 | 16 | With `OPENAI_BASE_URL` set and `OLLAMA_BASE_URL` unset, the consent check looked at another address than the one that is called. The app itself always sets both. | Both use the same order. |
 | 17 | Clearing the Base URL or the API key in the sidebar kept the typed value in use. | A cleared field goes back to the value from the shell or `.env`, else to the default. "Key source" now also says "typed here" after a change of the provider. |
+| 18 | An API key could be sent to another service: the key from `.env` to a newly typed Base URL, or the wrong one of two keys after one field was cleared. A key typed in one browser tab was also used by another tab. | A key belongs to the scheme, host and port it was given for. It is looked up by the address that is called. Typed settings belong to one browser session, and the app no longer changes the environment of the whole program. |
 
-A second review found defect 17, and two addresses that got through the first fix of 14. That fix removed secrets from the texts with patterns. Now such an address is refused instead of cleaned.
+A second review found defect 17, and two addresses that got through the first fix of 14. That fix removed secrets from the texts with patterns. Now such an address is refused instead of cleaned. A third review found defect 18, which the fix of 17 had made worse.
 
 The committed runs contain no such password or key.
 

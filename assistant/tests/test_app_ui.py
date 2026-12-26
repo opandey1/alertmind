@@ -19,7 +19,6 @@ os.environ.setdefault("ALERTMIND_TIMING", str(PROJECT_ROOT / "measurement" / "ti
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-import llm  # noqa: E402
 import paste_core  # noqa: E402,F401  (imported so that its model call can be patched)
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT  # noqa: E402
 
@@ -286,54 +285,6 @@ class PasteStateTests(unittest.TestCase):
 class EndpointStateTests(unittest.TestCase):
     """The same model name on another server is another setting."""
 
-    def test_every_edit_of_a_connection_field_is_used(self):
-        for label, variable in (("Base URL", "OLLAMA_BASE_URL"), ("OLLAMA_API_KEY",) * 2):
-            with self.subTest(field=label), patch.dict(os.environ):
-                app = configure("ollama")
-                for value in ("http://127.0.0.1:1/v1", "http://127.0.0.1:2/v1", "http://127.0.0.1:3/v1"):
-                    widget(app.text_input, label).set_value(value)
-                    app.run(timeout=30)
-                    self.assertEqual(os.environ[variable], value)
-                    self.assertEqual(widget(app.text_input, label).value, value)
-
-    def test_another_provider_does_not_get_the_typed_url_and_key(self):
-        local, hosted = "http://127.0.0.1:1/v1", "https://hosted.example/v1"
-        with patch.dict(os.environ, {"OPENAI_BASE_URL": hosted, "OPENAI_API_KEY": "hosted-key"}):
-            app = configure("ollama")
-            for label, value in (("Base URL", local), ("OLLAMA_API_KEY", "local-key")):
-                widget(app.text_input, label).set_value(value)
-            app.run(timeout=30)
-            for provider, url in (("openai", hosted), ("ollama", local)):
-                widget(app.selectbox, "Provider").set_value(provider)
-                app.run(timeout=30)
-                self.assertEqual(widget(app.text_input, "Base URL").value, url)
-            used = [os.environ[f"{name}_{field}"] for name in ("OPENAI", "OLLAMA")
-                    for field in ("BASE_URL", "API_KEY")]
-            self.assertEqual(used, [hosted, "hosted-key", local, "local-key"])
-            self.assertIn("typed here", shown(app.caption))
-
-    def test_a_cleared_field_goes_back_to_the_value_at_the_start(self):
-        for start in ({}, {"OLLAMA_BASE_URL": "http://127.0.0.1:1/start", "OLLAMA_API_KEY": "start-key"}):
-            with self.subTest(start=start), patch.dict(os.environ), patch.dict(llm.START_ENV):
-                for environment in (os.environ, llm.START_ENV):
-                    for name in ("OLLAMA_BASE_URL", "OLLAMA_API_KEY"):
-                        environment.pop(name, None)
-                    environment.update(start)
-                app = configure("ollama")
-                expected = {"OLLAMA_BASE_URL": "http://localhost:11434/v1", "OLLAMA_API_KEY": None, **start}
-                for url, key, used, source in (
-                        ("http://127.0.0.1:2/typed", "typed-key", None, "typed here"),
-                        ("", "", expected, "env/.env" if start else "Ollama needs no key"),
-                        ("http://127.0.0.1:3/again", "again", None, "typed here")):
-                    widget(app.text_input, "Base URL").set_value(url and f" {url} ")
-                    widget(app.text_input, "OLLAMA_API_KEY").set_value(key and f" {key} ")
-                    app.run(timeout=30)
-                    used = used or {"OLLAMA_BASE_URL": url, "OLLAMA_API_KEY": key}
-                    self.assertEqual({name: os.environ.get(name) for name in used}, used)
-                    self.assertIn(source, shown(app.caption))
-                    self.assertIn(used["OLLAMA_BASE_URL"], shown(app.text))
-                    self.assertEqual(widget(app.text_input, "Base URL").placeholder, expected["OLLAMA_BASE_URL"])
-
     def test_changed_base_url_marks_the_answer_until_it_is_restored(self):
         first, other = "http://127.0.0.1:11434/v1", "http://127.0.0.1:11435/v1"
         for run in (triage, paste):
@@ -350,6 +301,146 @@ class EndpointStateTests(unittest.TestCase):
                         blocked = [widget(app.button, "Save one audit record").proto.disabled,
                                    app.get("download_button")[0].proto.disabled]
                         self.assertEqual(blocked, [changed, changed])
+
+
+class ConnectionTests(unittest.TestCase):
+    """An API key only leaves the app for the address (scheme, host, port) it was given for."""
+
+    A, B, C = "https://a.example/v1", "https://b.example/v1", "https://c.example/v1"
+
+    def setUp(self):
+        start = {"OPENAI_BASE_URL": self.A, "OPENAI_API_KEY": "start-key", "ALERTMIND_LLM_RETRIES": "0"}
+        environment = patch.dict(os.environ, start)
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def edit(self, app, *steps):
+        """Change one field after the other, as a person does. The script runs after each."""
+        for label, value in steps:
+            widget(app.text_input, label).set_value(value)
+            app.run(timeout=30)
+        return app
+
+    def sent(self, app, button="🤖 Triage with assistant"):
+        """Click, and return every (address, credential) that would leave the app."""
+        with patch("llm.requests.post", side_effect=OSError("offline")) as post:
+            click(app, button)
+        self.assertEqual(len(app.exception), 0)
+        headers = [call.kwargs["headers"] for call in post.call_args_list]
+        return [(call.args[0].removesuffix("/chat/completions"), sent.get("Authorization") or sent["x-api-key"])
+                for call, sent in zip(post.call_args_list, headers)]
+
+    def test_a_key_is_only_sent_to_the_address_it_was_given_for(self):
+        url, key = (lambda value: ("Base URL", value)), (lambda value: ("OPENAI_API_KEY", value))
+        new_pair = url(self.B), key("key-b")
+        for steps, expected, source in (
+                ((), (self.A, "start-key"), "env/.env"),
+                ((url(self.B),), None, "NOT SET"),
+                (new_pair, (self.B, "key-b"), "typed here"),
+                ((*new_pair, key("")), None, "NOT SET"),
+                ((*new_pair, url("")), (self.A, "start-key"), "env/.env"),
+                ((*new_pair, key(""), url("")), (self.A, "start-key"), "env/.env"),
+                ((*new_pair, url(""), key("")), (self.A, "start-key"), "env/.env"),
+                ((*new_pair, url(""), key("other-key-a")), (self.A, "other-key-a"), "typed here"),
+                ((*new_pair, url(self.C)), None, "NOT SET"),
+                ((*new_pair, url(self.C), url(self.B)), (self.B, "key-b"), "typed here"),
+                ((key(" other-key-a "),), (self.A, "other-key-a"), "typed here"),
+                ((key("other-key-a"), url(self.B)), None, "NOT SET"),
+                ((key("other-key-a"), key("")), (self.A, "start-key"), "env/.env")):
+            with self.subTest(steps=steps):
+                app = self.edit(configure("openai"), *steps)
+                self.assertIn(f"Key source: **{source}", shown(app.caption))
+                self.assertEqual(self.sent(app), [(expected[0], f"Bearer {expected[1]}")] if expected else [])
+
+    def test_ollama_and_anthropic_follow_the_same_rule(self):
+        a, b, fixed = "http://127.0.0.1:1/v1", "http://127.0.0.1:2/v1", "https://api.anthropic.com/v1/messages"
+        start = {"OLLAMA_BASE_URL": a, "OLLAMA_API_KEY": "start-ollama", "ANTHROPIC_API_KEY": "start-anthropic"}
+        for provider, steps, expected in (
+                ("ollama", (), (a, "Bearer start-ollama")),
+                ("ollama", (("Base URL", b),), (b, "Bearer ollama")),  # Ollama needs no key.
+                ("anthropic", (), (fixed, "start-anthropic")),
+                ("anthropic", (("ANTHROPIC_API_KEY", "typed"),), (fixed, "typed")),
+                ("anthropic", (("ANTHROPIC_API_KEY", "typed"), ("ANTHROPIC_API_KEY", "")), (fixed, "start-anthropic"))):
+            with self.subTest(provider=provider, steps=steps), patch.dict(os.environ, start):
+                self.assertEqual(self.sent(self.edit(configure(provider), *steps)), [expected])
+
+    def test_a_key_that_arrives_with_a_new_address_is_not_kept(self):
+        """Both edits can arrive together after a slow call. Nobody knows which address was meant."""
+        for back, expected in (((), []), ((("Base URL", ""),), [(self.A, "Bearer start-key")]),
+                               ((("Base URL", self.C),), [])):
+            with self.subTest(back=back):
+                app = configure("openai")
+                for label, value in (("Base URL", self.B), ("OPENAI_API_KEY", "key-b")):
+                    widget(app.text_input, label).set_value(value)
+                app.run(timeout=30)
+                self.assertEqual(widget(app.text_input, "OPENAI_API_KEY").value, "")
+                self.assertEqual(self.sent(self.edit(app, *back)), expected)
+
+    def test_a_key_cleared_together_with_its_address_is_forgotten(self):
+        app = self.edit(configure("openai"), ("Base URL", self.B), ("OPENAI_API_KEY", "key-b"))
+        for label in ("Base URL", "OPENAI_API_KEY"):
+            widget(app.text_input, label).set_value("")
+        app.run(timeout=30)
+        self.assertEqual(self.sent(app), [(self.A, "Bearer start-key")])
+        self.assertEqual(self.sent(self.edit(app, ("Base URL", self.B))), [])
+
+    def test_the_other_tabs_follow_the_same_rule(self):
+        cleared_key = ("Base URL", self.B), ("OPENAI_API_KEY", "key-b"), ("OPENAI_API_KEY", "")
+        for steps, expected in ((cleared_key, set()), (cleared_key[:2], {(self.B, "Bearer key-b")})):
+            with self.subTest(steps=steps):
+                app = self.edit(configure("openai"), *steps)
+                widget(app.radio, "Mode").set_value("Evaluator")
+                widget(app.text_area, "Alert JSON or plain text").set_value("{}")
+                app.run(timeout=30)
+                self.assertEqual(set(self.sent(app, "Run batch over corpus")), expected)
+                app.checkbox(key="paste_consent").check()
+                self.assertEqual(set(self.sent(app, "Run paste & inspect")), expected)
+
+    def test_an_edit_does_not_reach_a_call_that_is_still_running(self):
+        """Streamlit starts a new run for the edit while the old run waits for its model."""
+        app = self.edit(configure("openai"), ("Base URL", self.B), ("OPENAI_API_KEY", "key-b"))
+        widget(app.radio, "Mode").set_value("Evaluator")
+        app.run(timeout=30)
+        connection = app.session_state["connection"]
+
+        def edit_during_the_call(*args, **kwargs):
+            connection["openai"] = self.A
+            raise OSError("offline")
+        with patch("llm.requests.post", side_effect=edit_during_the_call) as post:
+            click(app, "Run batch over corpus")
+        self.assertEqual({call.args[0] for call in post.call_args_list}, {self.B + "/chat/completions"})
+
+    def test_a_missing_key_is_explained(self):
+        app = self.edit(configure("openai"), ("Base URL", self.B))
+        self.assertEqual(self.sent(app), [])
+        self.assertIn("OPENAI_API_KEY is not set for https://b.example:443", shown(app.code))
+        self.assertNotIn("start-key", shown(app.code))
+
+    def test_another_browser_session_and_the_environment_stay_untouched(self):
+        before = dict(os.environ)
+        one, two = configure("openai"), configure("openai")
+        self.edit(one, ("Base URL", self.B), ("OPENAI_API_KEY", "key-b"))
+        self.assertEqual(self.sent(two), [(self.A, "Bearer start-key")])
+        self.assertEqual(self.sent(one), [(self.B, "Bearer key-b")])
+        self.assertEqual(self.sent(configure("openai")), [(self.A, "Bearer start-key")])
+        self.assertEqual(dict(os.environ), before)
+
+    def test_every_edit_counts_and_survives_another_provider(self):
+        app = configure("ollama")
+        for port in (1, 2, 3):
+            pair = ("Base URL", f" http://127.0.0.1:{port}/v1 "), ("OLLAMA_API_KEY", f"key-{port}")
+            self.assertEqual(self.sent(self.edit(app, *pair)), [(f"http://127.0.0.1:{port}/v1", f"Bearer key-{port}")])
+        for provider, expected, source in (("openai", (self.A, "Bearer start-key"), "env/.env"),
+                                           ("ollama", ("http://127.0.0.1:3/v1", "Bearer key-3"), "typed here")):
+            widget(app.selectbox, "Provider").set_value(provider)
+            app.run(timeout=30)
+            self.assertIn(source, shown(app.caption))
+            self.assertEqual(self.sent(app), [expected])
+
+    def test_a_cleared_address_shows_the_one_from_the_start(self):
+        app = self.edit(configure("openai"), ("Base URL", self.B), ("Base URL", ""))
+        self.assertEqual(widget(app.text_input, "Base URL").placeholder, self.A)
+        self.assertIn(self.A, shown(app.text))
 
 
 class ScreenTests(unittest.TestCase):
