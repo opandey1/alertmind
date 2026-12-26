@@ -167,8 +167,8 @@ human package, because its UI label hides the Wazuh pages and Discover from the
 analyst and the Indexer role cannot read saved objects. M6 is on hold and was
 not run. The [reworked package](runbooks/rbac-human-readonly-deployment.md) adds
 only the Server rule and the `.kibana` read block, and touches no Dashboard file
-or service. The owner approved the `.kibana` read on 25 December. The focused
-review of 26 December asked for changes, which await re-review. Then it needs one
+or service. The owner approved the `.kibana` read on 25 December. Two focused
+reviews on 26 December asked for changes, which await re-review. Then it needs one
 separately released window: October rollback, corrected install, recovery
 exercise, then M6. See the [review notes](reviews/human-readonly-rework-2026-12-25.md).
 

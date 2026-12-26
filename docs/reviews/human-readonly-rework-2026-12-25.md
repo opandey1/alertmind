@@ -5,9 +5,25 @@ approval, a live release or Phase 1 closure. Base: main `a5617bd`. Branch:
 `fix/rbac-human-readonly-rework`.
 
 It answers the `reject` of 24 December 2026 on the October package (`9a1c241`),
-and the `approve-with-changes` of 26 December on the first rework (`5f2543e`).
+and both `approve-with-changes` of 26 December: on the first rework (`5f2543e`) and
+on its first fix cycle (`c6c0ea1`).
 
-## Findings of 26 December and their fixes
+## Second review of 26 December, on `c6c0ea1`
+
+I reproduced both findings before changing anything. Both were right.
+
+| Finding | What was wrong | Fix | Regression test |
+|---|---|---|---|
+| Token cutoff | The runbook counted the analyst's Server access as ended 15 minutes after a rollback. That is only the default of `auth_token_exp_timeout`. The operator does not check the setting, and the lab's value is not recorded | The access counts as ended only after a verified upper bound. Otherwise the expiry is recorded as unverified. A rollback is never delayed, and no live test is added | 900 and 1800 seconds: all four actions run and write the same |
+| `NOT_INSTALLED` | `indexer check` said it as soon as it saw the previous role, before it had verified the rest. With a changed mapping, `check` invited a retry while `install` refused | `check` verifies the detected definition completely first. In the runbook the row of the original stop decides. A later `check` can forbid a repeat, but never allow one | Five kinds of drift with both live roles, for `install`, `check` and `rollback`: the drift is named, no write |
+
+**What I told the reviewer about uncompared fields was incomplete.** My sweep had used
+the small test fixture. On the real answers of the 4.14.7 API, `own_rule` missed 288
+of 946 changes: the names of other roles, policies and rules, the token lifetime, the
+copy of roles and policies inside the administrator's own record, and one repeated
+list entry. None of them is a grant. Code comment, runbook and tests now say so.
+
+## First review of 26 December, on `5f2543e`
 
 I reproduced findings 1 and 2 before changing anything. All three were right.
 
@@ -23,9 +39,10 @@ I reproduced findings 1 and 2 before changing anything. All three were right.
   them as invalid, but does not enforce that evenly. `clear_tokens_cache` sets one
   event. The first of the two authentication processes that sees it clears its own
   cache and resets the event (`framework/wazuh/rbac/utils.py`), so the other one
-  keeps its old answers. In the sandbox, with the real 4.14.7 API, an analyst token
-  from before the unlink was accepted in 158 of 240 calls, spread over its whole 15
-  minutes, and read all three agents. After it expired, 32 of 32 calls were refused.
+  keeps its old answers. In the sandbox, with the real 4.14.7 API and the default
+  lifetime of 900 seconds, an analyst token from before the unlink was accepted in 158
+  of 240 calls, spread over its whole lifetime, and read all three agents. After it
+  expired, 32 of 32 calls were refused.
   An open analyst page lost the agents after one or two refreshes (four runs), when
   the Dashboard fetched a new token without a role. Wazuh lists the fix under
   [5.0.0](https://documentation.wazuh.com/current/release-notes/release-5-0-0.html)
@@ -124,11 +141,9 @@ The first row is the lab since 6 October.
    If it holds another entry, the first `preflight` stops before any write.
    The parser reads `off` and `no` as `false`, but the real Dashboard 4.14.7 does
    not start with either, so they cannot hide a wrong running setting.
-2. **What is not compared.** I changed every field of both fake live states, one at
-   a time. On the Server side only these passed `check`: the name of another rule,
-   the order of a list, a repeated entry in a policy and an unknown extra field.
-   On the Indexer side: password hashes, the `reserved`, `hidden` and `static`
-   flags, unknown extra fields, and action groups that still contain only reads.
+2. **What is not compared.** Server: see the second review above. Indexer, from the
+   test fixture only: password hashes, the `reserved`, `hidden` and `static` flags,
+   unknown extra fields, and action groups that still contain only reads.
 3. **The `.kibana` block.** It exposes every saved object in the global space,
    including settings, to the analyst for reading. The owner approved that on 25
    December. The role's agent filter stays on the alert index only: the plugin
@@ -147,17 +162,19 @@ Exact digests and counts are in the
   `check` stopped without a write, and `rollback` worked with each.
 - The reply to each of the four Server writes and to the role write dropped: named
   every time. `check` then showed the real state, and a repeat finished.
-- SIGKILL at 32 moments of `server install` and `server rollback`, 22 of them
+- A changed role mapping in the stand-in, with either role live: `check`, `install`
+  and `rollback` named the drift and wrote nothing.
+- SIGKILL at 32 moments of `server install` and `server rollback`, 24 of them
   during the action. They left the rule absent, unlinked or linked. The same
   command then finished correctly every time.
 - Refused and ignored role writes against the stand-in, and the real Server API
   request limit. Each was named, and the next run converged.
 - Eight kinds of foreign change in the real access rules. `check`, `install` and
   `rollback` refused all of them without a write.
-- I disabled each of the operator's 41 guards and made 52 logic changes in the
+- I disabled each of the operator's 41 guards and made 54 logic changes in the
   operator and builder, one at a time. A test caught every one.
 
-All of this was run again on the code of this fix cycle.
+All of this was run again on the final code of the second fix cycle.
 
 ## Not proven
 
@@ -165,6 +182,8 @@ All of this was run again on the code of this fix cycle.
   `indexer preflight` on the VM is the first live look at the refused `.kibana`
   read. The first `check` after `install` is the first live proof that the block
   cures it.
-- Windows and hosted CI runs of the changed tests. Codex ran the first rework on
-  Windows: 1470 tests, no failure.
+- The token lifetime of the live Server and the exact read-only list in the live
+  Dashboard file.
+- Windows and hosted CI runs of the changed tests. Codex ran `c6c0ea1` on Windows:
+  1473 tests, no failure.
 - Any live change, acceptance or rollback of this package.

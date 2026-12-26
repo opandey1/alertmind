@@ -244,14 +244,36 @@ class ServerRuleTests(unittest.TestCase):
                     self.refuses(code, getattr(e, action))
                     self.assertEqual(api.calls, [])
 
-    def test_the_name_of_another_rule_is_the_only_name_that_is_not_compared(self):
-        for kind, field, code in (('rules', 'name', None), ('users', 'username', 'NAMED_RESOURCE'),
+    def test_names_that_give_no_access_are_not_compared_but_the_ones_in_use_are(self):
+        def named(name):
+            value = graph()
+            catalog = value['catalog']
+            catalog['roles'].append({'id': 9, 'name': name, 'users': [], 'policies': [], 'rules': []})
+            catalog['policies'].append({'id': 999, 'name': name, 'roles': [], 'policy': {
+                'actions': ['agent:read'], 'resources': ['agent:id:*'], 'effect': 'allow'}})
+            catalog['rules'][0]['name'] = name
+            return value
+
+        host, api, e = self.ready()
+        e.expected, api.value = digest(named('reviewed')), named('renamed')
+        e.preflight()
+        for kind, field, code in (('users', 'username', 'NAMED_RESOURCE'),
                                   ('roles', 'name', 'NAMED_RESOURCE'),
                                   ('policies', 'name', 'READONLY_POLICY_SET')):
             host, api, e = self.ready()
             api.value['catalog'][kind][0][field] = 'renamed'
             with self.subTest(kind=kind):
-                self.refuses(code, e.preflight) if code else e.preflight()
+                self.refuses(code, e.preflight)
+
+    def test_the_server_token_lifetime_is_not_checked_and_never_blocks_an_action(self):
+        # So a PASS says nothing about when an already issued token expires.
+        for seconds in (900, 1800):
+            host, api, e = self.ready()
+            api.value['config']['auth_token_exp_timeout'] = seconds
+            with self.subTest(seconds=seconds):
+                for action in (e.preflight, e.install, e.check, e.rollback):
+                    action()
+                self.assertEqual(len(api.calls), 4)
 
     def test_readonly_is_found_by_name_and_the_pinned_lab_baseline_is_enforced(self):
         host, api, e = self.ready()
@@ -432,9 +454,12 @@ class IndexerRoleTests(unittest.TestCase):
 
         for change, code in ((third, 'ROLE_DRIFT'), (extra, 'ROLE_DRIFT'), (mapping, 'MAPPING_DRIFT'),
                              (assistant, 'ROLE_DRIFT'), (lambda r: r[m.ROLE_ROUTE].clear(), 'ROLE_MISSING')):
-            for action in ('preflight', 'install', 'check', 'rollback'):
-                with self.subTest(code=code, action=action):
-                    role = FakeRole('previous' if action in ('preflight', 'install') else 'current')
+            # Whichever role is live, the drift is named, never only "not installed".
+            for action, live in (('preflight', 'previous'), ('install', 'previous'), ('install', 'current'),
+                                 ('check', 'previous'), ('check', 'current'),
+                                 ('rollback', 'previous'), ('rollback', 'current')):
+                with self.subTest(code=code, action=action, live=live):
+                    role = FakeRole(live)
                     change(role.admin.records)
                     self.refuses(code, getattr(role, action))
                     self.assertEqual(role.puts, [])

@@ -23,6 +23,7 @@ Indexer install / check: NOT RUN
 
 ```text
 Server rollback / install / check: NOT RUN
+Server tokens issued before a rollback: verified upper bound and its source, or expiry UNVERIFIED: NOT RECORDED
 Indexer rollback / install / check: NOT RUN
 Focused deployed-path and evidence approval: PENDING
 ```

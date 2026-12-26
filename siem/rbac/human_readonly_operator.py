@@ -170,8 +170,8 @@ def own_rule(server, snapshot, username, expected):
         readonly['rules'] = [i for i in linked if i != owned['id']]
     summary = server.summarize(catalog, value['me'], value['processed'], value['config'], username)
     summary['two_pass_observation_equal'] = True
-    # The digest covers every rule condition, link, role, user, policy and ID, but
-    # not the names of other rules: renaming one changes no access and is not noticed.
+    # The digest covers every ID, link, user, rule condition and policy content. It does
+    # not cover the names of other roles, policies and rules, or the token lifetime.
     need(server.digest(summary) == expected, 'BASELINE_CHANGED')
     return readonly['id'], owned
 
@@ -333,8 +333,9 @@ class IndexerRole:
         self.change('current')
 
     def check(self):
-        need(self.live() == 'current', 'NOT_INSTALLED')
-        self.verify('current')
+        live = self.live()
+        self.verify(live)  # Only an otherwise reviewed state may be called "not installed".
+        need(live == 'current', 'NOT_INSTALLED')
         self.analyst_access(readable=True)
 
     def rollback(self):

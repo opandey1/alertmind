@@ -42,16 +42,19 @@ alerts to agents 001 and 002.
 - Every action reads the complete live state first. It stops before a write if a
   rule's condition, a link, a role, a user or a policy differs from the reviewed
   baseline, or if an ID list is malformed. It does not compare the names of other
-  rules, because a name gives no access.
+  roles, policies and rules, because a name gives no access. It also does not check
+  how long Server tokens live, see [Going back](#going-back).
 - Before it gives access, it also checks the Dashboard file: the read-only list
   must be exactly `["kibana_read_only"]` and multitenancy `false`, each set once.
   It cannot see what the running Dashboard has loaded. The restart in step 3 and
   the login in step 7 cover that.
-- `install` and `rollback` write only what is still missing. After an
-  interruption, the same action continues from what is really there.
-- `rollback` needs only the Server API or the Indexer that it changes. A problem
-  with the Dashboard, its settings, another service or the TLS patch does not stop
-  it. Removing access must not depend on them.
+- `install` and `rollback` write only what is still missing. A repeated action
+  continues from what is really there. Whether a repeat is allowed is decided in
+  [If something stops](#if-something-stops).
+- `rollback` needs its stage, the pinned TLS identity, the login and the complete
+  state check of the plane that it changes. A problem with the Dashboard, its
+  settings, another service or the TLS patch does not stop it. Removing access must
+  not depend on them.
 - There is no Dashboard stop or restart. A new rule gives no access until it is
   linked. From the link on, the analyst's next login has access, even if `install`
   stops right after it.
@@ -301,32 +304,41 @@ only:
   still there.
 - `this run sent a write, access may have changed`: count the change as live. A
   lost reply can hide a link or a role that is already in place.
-- No PASS or STOP line at all, for example after a closed console: treat it like a
-  sent write.
+- No PASS or STOP line at all: if you know why, for example because you closed the
+  console, handle it like `..._UNCONFIRMED`. Otherwise stop.
 
-After a sent write, read the real state before anything else is written, under the
-same release:
+What may run next, under the same release:
 
-1. Run `check` for the same plane. `PASS`: the new access is live.
-   `NOT_INSTALLED`: it is not live, or not complete. Any other stop: unknown.
-2. If the table allows it, run the stopped action once more. It reads the complete
-   state again and writes only what is missing. A stopped `rollback` may be
-   repeated without step 1, because it can only remove access.
-3. If the state stays unknown, count the access as live until a `rollback` of that
-   plane has passed.
+1. After a sent write, run `check` for the same plane before anything else is
+   written. `PASS`: the new access is live. `NOT_INSTALLED`: the rest is as
+   reviewed, but the new access is missing or incomplete. Any other stop: unknown.
+2. **The row of the original stop decides** whether the stopped action may run once
+   more. A later `check` can forbid a repeat, but never allow one.
+3. A repeat reads the complete state again and writes only what is missing. If the
+   row allows a repeat of `rollback`, it may run without step 1, because it can only
+   remove access.
+4. If the state stays unknown, count the access as live until a `rollback` of that
+   plane has passed. For tokens that are already issued, see
+   [Going back](#going-back).
+
+To run one action alone, here `server check`:
+
+```bash
+sudo /var/ossec/framework/python/bin/python3 -I -B /root/alertmind-broker-tls-compact/human-readonly-v2-stage/human_readonly_operator.py server check
+```
 
 | Code | What it shows | Next |
 |---|---|---|
 | `UI_LABEL_PRESENT` | The October label is still in the Dashboard's read-only list and hides the Wazuh pages | Finish step 3 first |
 | `UI_SETTINGS` | The read-only list or multitenancy is not as reviewed, is missing or set twice, or the file is not valid YAML | Stop |
 | `RULE_PRESENT`, `ROLE_ALREADY_CHANGED` | `preflight` found our rule, linked or not, or our new role | After your own `install` in this window: `check`. Otherwise stop, do not adopt it |
-| `NOT_INSTALLED` | The rule is missing or not linked, or the previous role is live | After a stopped `install`: `install` once more. Otherwise stop |
+| `NOT_INSTALLED` | From `check`, with the rest as reviewed: the rule is missing or not linked, or the previous role is live | After a stopped action: the row of that stop decides. Otherwise stop |
 | `operation=AUTHENTICATE; code=HTTP_STATUS` | The Server refused the login. The code does not say whether it was the name, the password, a limit or something else | Once more, after a minute |
 | `INDEXER_HTTP_STATUS` | The Indexer refused a request. The code does not say why. A wrong password is one cause | Once more |
 | `operation=READ_...; code=HTTP_STATUS` | The Server refused a read. The code does not say why. Its limit of 300 requests a minute is one cause | Once more, after a minute |
 | `..._WRITE_HTTP_<status>` | The named write got this status. That is no proof that nothing changed | `check` first. Once more only for status 429, after a minute |
 | `..._UNCONFIRMED` | The named write was sent and got no valid answer | `check` first, then once more |
-| `category=TIMEOUT`, `category=IO_ERROR` | A connection was slow or failed | After a sent write `check` first. Then once more |
+| `category=TIMEOUT`, `category=IO_ERROR` | A connection was slow or failed | Once more only if you know the cause and it is gone. After a sent write `check` first |
 | `BASELINE_CHANGED`, `RULE_COLLISION`, `LINK_MISMATCH`, `ROLE_DRIFT`, `MAPPING_DRIFT`, `USER_GRANT_DRIFT` | Something else in the access rules differs from the reviewed state | Stop |
 | `DROPINS`, `INSTALLED_CLIENT`, `SERVICE_HEALTH`, `PACKAGE` | The Dashboard is stopped or patched differently, or a service is down | Stop |
 | `SAVED_OBJECTS_HTTP_<status>` | The analyst's `.kibana` read gave an unexpected status | Stop |
@@ -342,17 +354,29 @@ conditions above still true.
 previous role back. Either can run alone, in any order, with no downtime.
 
 **A `PASS` proves the stored state. It does not end what is already open.** Log the
-analyst and every other Dashboard user out first. A Server token that was issued
-before the rollback can still work until it expires, by default 15 minutes after it
-was issued. The Server marks it as invalid, but its two authentication processes
-keep separate caches, and only the first one to notice clears its own. In the
-sandbox, with the real 4.14.7 API, such a token was accepted in 158 of 240 calls
-over its whole 15 minutes and read all agents. After that it was always refused.
-An open analyst page lost the agents after one or two refreshes (four runs), when
-the Dashboard fetched a new token without a role. Wazuh lists the fix under
+analyst and every other Dashboard user out first.
+
+A Server token that was issued before the rollback can still work until it expires.
+The Server marks it as invalid, but its two authentication processes keep separate
+caches, and only the first one to notice clears its own. Wazuh lists the fix under
 [5.0.0](https://documentation.wazuh.com/current/release-notes/release-5-0-0.html)
-(#35043). So count the analyst's Server access as ended 15 minutes after the
-`PASS`, not at once.
+(#35043).
+
+When it expires depends on the Server setting
+[`auth_token_exp_timeout`](https://documentation.wazuh.com/4.14/user-manual/api/configuration.html).
+The default is 900 seconds, but it can be changed. The operator does not check it,
+and the value in this lab is not recorded. Therefore:
+
+- Record the analyst's Server access as ended only after a verified upper bound: the
+  setting that applied when the old tokens were issued, counted from the `PASS`.
+- Without a verified value, record the expiry as **unverified**, not as ended.
+- This never delays a rollback, and it is no reason for an extra live test.
+
+As orientation only, from the sandbox with the real 4.14.7 API and the default
+setting: such a token was accepted in 158 of 240 calls over its whole 900 seconds and
+read all agents. After that it was always refused. An open analyst page lost the
+agents after one or two refreshes (four runs), when the Dashboard fetched a new token
+without a role.
 
 A rollback refuses if something else in the access rules differs. If the analyst
 must lose access before that is diagnosed, the owner can change the `socanalyst`
