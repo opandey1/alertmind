@@ -165,3 +165,7 @@ review/rebuild the compact contract on a clone before secure restart. Unknown
 versions/replacement bytes refuse startup. Certificate renewal and credential
 changes also require reviewed stopped re-baselining. No auto-pins, indefinite
 security-update freeze or general upgrade-engine claim.
+
+**Renew before 22 June 2027, 06:06:40 GMT.** The pinned Server API certificate
+expires then. After that moment the client refuses every Server call, and the
+startup check refuses to start the Dashboard.

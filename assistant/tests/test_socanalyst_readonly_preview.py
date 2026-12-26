@@ -44,9 +44,8 @@ class SocanalystPreviewTests(unittest.TestCase):
         before = copy.deepcopy((server, dashboard, roles))
         result = preview_module.preview(server, dashboard, roles)
         self.assertEqual(result['dashboard_readonly_roles_before'], roles)
-        self.assertEqual(result['dashboard_readonly_roles_after'], roles + [
-            'alertmind_socanalyst_ro'])
-        self.assertTrue(result['dashboard_file_change_proposed'])
+        self.assertEqual(result['dashboard_readonly_roles_after'], roles)
+        self.assertFalse(result['dashboard_file_change_proposed'])
         self.assertEqual(result['server_mapping_name'], 'alertmind_socanalyst_server_ro')
         self.assertEqual(result['server_role_name'], 'readonly')
         self.assertIsNone(result['server_rule_payload'])
@@ -55,15 +54,12 @@ class SocanalystPreviewTests(unittest.TestCase):
         self.assertIn('explicit_acceptance_of_broader_server_read_scope', result['blockers'])
         self.assertEqual((server, dashboard, roles), before)
 
-    def test_already_present_role_is_idempotent_but_still_blocked(self):
+    def test_listed_role_is_refused_because_it_hides_the_wazuh_apps(self):
         server, dashboard, roles = inputs()
         roles.append('alertmind_socanalyst_ro')
         dashboard['readonly_ui_matches_socanalyst_role'] = True
-        result = preview_module.preview(server, dashboard, roles)
-        self.assertEqual(result['dashboard_readonly_roles_after'], roles)
-        self.assertFalse(result['dashboard_file_change_proposed'])
-        self.assertFalse(result['mutation_authorized'])
-        self.assertIsNone(result['server_rule_payload'])
+        with self.assertRaisesRegex(preview_module.PreviewError, '^ROLE_LISTED$'):
+            preview_module.preview(server, dashboard, roles)
 
     def test_server_inventory_drift_fails_closed(self):
         for key, value in (

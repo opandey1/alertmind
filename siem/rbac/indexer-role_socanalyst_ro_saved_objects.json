@@ -1,0 +1,41 @@
+{
+  "cluster_permissions": [
+    "cluster_composite_ops_ro"
+  ],
+  "index_permissions": [
+    {
+      "index_patterns": [
+        "wazuh-alerts-4.x-*"
+      ],
+      "dls": "{\"terms\":{\"agent.id\":[\"001\",\"002\"]}}",
+      "fls": [],
+      "masked_fields": [],
+      "allowed_actions": [
+        "read"
+      ]
+    },
+    {
+      "index_patterns": [
+        ".kibana"
+      ],
+      "dls": "",
+      "fls": [],
+      "masked_fields": [],
+      "allowed_actions": [
+        "indices:data/read/get",
+        "indices:data/read/mget*",
+        "indices:data/read/search"
+      ]
+    }
+  ],
+  "tenant_permissions": [
+    {
+      "tenant_patterns": [
+        "global_tenant"
+      ],
+      "allowed_actions": [
+        "kibana_all_read"
+      ]
+    }
+  ]
+}

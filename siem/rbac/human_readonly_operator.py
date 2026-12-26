@@ -1,13 +1,17 @@
-"""Review-gated, fixed human mapping/UI transaction. No execution release.
+"""Review-gated read-only access for the human analyst. No execution release.
 
-Trusts the owner-controlled lab OS/root/vendor runtime, like the deployed
-compact TLS operator. No Indexer writes, Server user creation, run-as login,
-wildcard mapping, credential persistence or experimental attestation.
+Two independent changes, each with preflight, install, check and rollback:
+  server   one exact Wazuh Server rule, linked to the built-in readonly role
+  indexer  one added block in the existing Indexer role: read saved objects
+Nothing else is written: no Dashboard file, service, user, policy or credential.
+Nothing is stored on disk. Each action reads the complete live state, refuses
+any grant that differs from the reviewed baseline, and writes only what is still
+missing. After an interruption, the same action continues from the real state.
 """
 import copy
-import getpass
+import hashlib
 import http.client
-import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -15,27 +19,34 @@ import re
 import stat
 import sys
 import time
-import warnings
+import types
 
 HERE = Path(__file__).resolve().parent
-STAGE = '/root/alertmind-broker-tls-compact/human-readonly-stage'
-STATE = '/root/alertmind-broker-tls-compact/human-readonly-state'
-JOURNAL = STATE + '/journal.json'
-BEFORE_UI = STATE + '/before-ui.bin'
-AFTER_UI = STATE + '/after-ui.bin'
+STAGE = '/root/alertmind-broker-tls-compact/human-readonly-v2-stage'
 UI = '/etc/wazuh-dashboard/opensearch_dashboards.yml'
-LABEL = 'alertmind_socanalyst_ro'
+ROLE = 'alertmind_socanalyst_ro'
 NAME = 'alertmind_socanalyst_server_ro'
 PREDICATE = {'MATCH': {'user_name': 'socanalyst'}}
 PAYLOAD = {'name': NAME, 'rule': PREDICATE}
 OBSERVED = 'd3db272c808ddb23c7532530c096087a7b336481b6503bc783cf390111c4f046'
+ROLE_ROUTE = '/_plugins/_security/api/roles/' + ROLE
+SAVED_OBJECTS = '/.kibana/_search?size=0&track_total_hits=true'
+ROLE_FILES = {'previous': 'indexer-role_socanalyst_ro.json',
+              'current': 'indexer-role_socanalyst_ro_saved_objects.json'}
 PINS = {
     'collect_server_inventory.py': '96e64194cbed95a5cd8526e9f76c7f38432c8061c29f9fe1c8d7239a340a030e',
+    'collect_human_baseline.py': '88700ba48990af11311643a0eb115eb34606a854893fe90fd167b269a560f3f1',
     'compact_operator.py': '2200ccbe60fa347039ede8e7b627041056e21f2bdaed6755b7964e9529c48942',
+    'collect_dashboard_inventory.py': 'feadd2da112b13def8d86bf03ab7f48102a2375b2b4ade158161168eb6bef8ca',
+    'indexer-role_socanalyst_ro.json': 'f016fcfa9af1fbbd090525297cf2d77416e6df8b8050c9d195dcab1ffb54a2e0',
+    'indexer-role_socanalyst_ro_saved_objects.json': 'f944a221327d9f3bf0eadf9602b5d782e389f571f09be5918cb60f6cd347a3c1',
+    'indexer-role-mapping_socanalyst_ro.json': '2e4b1f7d73db8fca1924f96c42cfd49700228ae1f2faa5d9c21bb2541764a168',
+    'indexer-role_assistant_alerts_ro.json': 'b34abdd0d1be4c003e78c2231f8fc48f533b2430c6a436870a24009199bf890f',
+    'indexer-role-mapping_assistant_alerts_ro.json': 'a9b6095beca58291c48747cbaf3aa7e0144ce829fd2bd346ac3cc1b819ad162c',
+    'scope-contract.json': 'b322a929a7a7423c1f029076469ee2e943036472b62fa493a32f71ca2dfca662',
 }
-PHASES = ('prepared', 'create-intent', 'created', 'link-intent', 'linked',
-          'ui-intent', 'installed', 'running', 'rollback-intent',
-          'rolled-back', 'baseline-running')
+PLANES = ('server', 'indexer')
+ACTIONS = ('preflight', 'install', 'check', 'rollback')
 
 
 class HumanError(Exception):
@@ -51,116 +62,24 @@ def encoded(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode()
 
 
-def modules():
-    # Conventional root-private reviewed stage, not a hostile-root sandbox.
-    loaded = []
-    for name, pin in PINS.items():
-        path = HERE / name
-        metadata = path.lstat()
-        need(stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1 and
-             (metadata.st_uid, metadata.st_gid, stat.S_IMODE(metadata.st_mode)) ==
-             (0, 0, 0o400), 'SOURCE_METADATA')
-        raw = path.read_bytes()
-        import hashlib
-        need(len(raw) <= 131072 and hashlib.sha256(raw).hexdigest() == pin, 'SOURCE_PIN')
-        spec = importlib.util.spec_from_file_location('_human_' + name[:-3], path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        loaded.append(module)
-    return loaded
+def source(name):
+    """Return the reviewed bytes of one staged file, or refuse."""
+    path = HERE / name
+    item = path.lstat()
+    need(stat.S_ISREG(item.st_mode) and item.st_nlink == 1 and
+         (item.st_uid, item.st_gid, stat.S_IMODE(item.st_mode)) == (0, 0, 0o400),
+         'SOURCE_METADATA')
+    raw = path.read_bytes()
+    need(hashlib.sha256(raw).hexdigest() == PINS[name], 'SOURCE_PIN')
+    return raw
 
 
-def ui_candidate(raw):
-    """Replace only the reviewed role-list span; preserve other bytes/settings."""
-    import yaml
-
-    class Loader(yaml.SafeLoader):
-        def compose_node(self, parent, index):
-            event = self.peek_event()
-            need(not isinstance(event, yaml.AliasEvent) and
-                 getattr(event, 'anchor', None) is None, 'UI_ALIAS')
-            return super().compose_node(parent, index)
-
-        def construct_mapping(self, node, deep=False):
-            result = {}
-            for key_node, value_node in node.value:
-                key = self.construct_object(key_node, deep=deep)
-                need(type(key) is str and key != '<<' and key not in result, 'UI_DUPLICATE')
-                result[key] = self.construct_object(value_node, deep=deep)
-            return result
-
-    def locate(node, parts):
-        need(isinstance(node, yaml.MappingNode), 'UI_SHAPE')
-        found = []
-        for key, value in node.value:
-            prefix = key.value.split('.')
-            if prefix == parts:
-                found.append(value)
-            elif len(prefix) < len(parts) and prefix == parts[:len(prefix)]:
-                found.extend(locate(value, parts[len(prefix):]))
-        return found
-
-    try:
-        need(0 < len(raw) <= 131072 and b'\x00' not in raw and
-             b'\r' not in raw and raw.endswith(b'\n'), 'UI_TEXT')
-        text = raw.decode('utf-8')
-        document = yaml.compose(text, Loader=Loader)
-        data = yaml.load(text, Loader=Loader)
-        roles = locate(document, ['opensearch_security', 'readonly_mode', 'roles'])
-        tenants = locate(document, ['opensearch_security', 'multitenancy', 'enabled'])
-        need(len(roles) == len(tenants) == 1, 'UI_SETTING')
-        need(isinstance(roles[0], yaml.SequenceNode) and
-             all(isinstance(n, yaml.ScalarNode) and n.tag == 'tag:yaml.org,2002:str'
-                 for n in roles[0].value), 'UI_ROLES')
-        names = [n.value for n in roles[0].value]
-        need(names and len(names) == len(set(names)) and 'kibana_read_only' in names
-             and LABEL not in names and all(0 < len(n) <= 128 for n in names), 'UI_ROLES')
-        need(tenants[0].tag == 'tag:yaml.org,2002:bool' and
-             tenants[0].value.lower() == 'false', 'UI_MULTITENANCY')
-        start = roles[0].start_mark.index
-        end = (roles[0].end_mark.index if roles[0].flow_style else
-               roles[0].value[-1].end_mark.index)
-        replacement = json.dumps(names + [LABEL], ensure_ascii=True)
-        after = (text[:start] + replacement + text[end:]).encode('utf-8')
-        # Parsed diff must be exactly the selected role list, including nested form.
-        parsed = yaml.load(after, Loader=Loader)
-        def replace(value, parts):
-            count = 0
-            for key, item in list(value.items()):
-                prefix = key.split('.')
-                if prefix == parts:
-                    need(item == names + [LABEL], 'UI_ROLES')
-                    value[key] = names
-                    count += 1
-                elif len(prefix) < len(parts) and prefix == parts[:len(prefix)]:
-                    count += replace(item, parts[len(prefix):])
-            return count
-        need(replace(parsed, ['opensearch_security', 'readonly_mode', 'roles']) == 1, 'UI_SETTING')
-        need(parsed == data, 'UI_UNRELATED_CHANGE')
-        return after
-    except HumanError:
-        raise
-    except Exception:
-        raise HumanError('UI_PARSE') from None
-
-
-def initial_contract(server, snapshot, username, expected=OBSERVED):
-    summary = server.summarize(snapshot['catalog'], snapshot['me'],
-                               snapshot['processed'], snapshot['config'], username)
-    summary['two_pass_observation_equal'] = True
-    need(server.digest(summary) == expected, 'BASELINE_CHANGED')
-    roles = snapshot['catalog']['roles']
-    readonly = server.named(roles, 'name', 'readonly')
-    admin = server.named(roles, 'name', 'administrator')
-    need(readonly['rules'] == readonly['users'] == [], 'READONLY_LINKS')
-    rules = snapshot['catalog']['rules']
-    need(len(rules) == 2 and {server.digest(r['rule']) for r in rules} ==
-         {server.digest({'FIND': {'username': 'elastic'}}),
-          server.digest({'FIND': {'user_name': 'admin'}})} and
-         all(r['roles'] == [admin['id']] for r in rules), 'ADMIN_RULES')
-    need(server.named(snapshot['catalog']['users'], 'username', 'wazuh-wui')['id'] == 2,
-         'BROKER_ID')
-    return readonly['id']
+def load(name):
+    """Run exactly the bytes that were checked, never a second read of the file."""
+    module = types.ModuleType('alertmind_human_' + name[:-3])
+    module.__file__ = str(HERE / name)
+    exec(compile(source(name), module.__file__, 'exec'), module.__dict__)
+    return module
 
 
 class API:
@@ -213,16 +132,17 @@ class API:
                        'Authorization': 'Bearer ' + c.token}
             if body is not None:
                 headers['Content-Type'] = 'application/json'
+            c.wrote = True  # From here on the change may be real, whatever comes back.
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
-            need(response.status == 200, 'WRITE_HTTP')
+            need(response.status == 200, f'WRITE_HTTP_{response.status}')
             need(response.getheader('Content-Encoding', 'identity') == 'identity' and
                  response.getheader('Content-Type', '').split(';')[0].strip().lower() ==
                  'application/json', 'WRITE_RESPONSE')
             data = self.s.envelope(c.read_body(response, peer))
             total, items = self.s.rows(data)
             need(total == 1 and len(items) == 1, 'WRITE_PARTIAL')
-            # Never trust a response as the final state; Engine re-reads the graph.
+            # Never trust a response as the final state; the caller re-reads the graph.
         finally:
             if response is not None:
                 response.close()
@@ -232,258 +152,301 @@ class API:
                 peer.close()
 
 
-def projection(snapshot, before, readonly_id, rule_id, can_own):
-    """Accept ONLY our exact rule/edge delta; preserve the entire unrelated graph."""
+def own_rule(server, snapshot, username, expected):
+    """Set aside our exact rule and its link. All the rest must equal the baseline."""
     value = copy.deepcopy(snapshot)
-    matches = [r for r in value['catalog']['rules'] if r['name'] == NAME]
+    catalog = value['catalog']
+    readonly = server.named(catalog['roles'], 'name', 'readonly')
+    matches = [rule for rule in catalog['rules'] if rule['name'] == NAME]
     need(len(matches) <= 1, 'RULE_COLLISION')
     owned = matches[0] if matches else None
     if owned is not None:
-        need(can_own and type(owned['id']) is int and 100 <= owned['id'] < 2**31 and
-             (rule_id is None or owned['id'] == rule_id) and owned['rule'] == PREDICATE
-             and owned['roles'] in ([], [readonly_id]), 'RULE_COLLISION')
-        value['catalog']['rules'].remove(owned)
-        role = next((r for r in value['catalog']['roles'] if r['id'] == readonly_id), None)
-        need(role is not None and role['name'] == 'readonly', 'ROLE_CHANGED')
-        linked = owned['id'] in role['rules']
-        need(linked == bool(owned['roles']), 'OWN_EDGE_DRIFT')
-        if linked:
-            role['rules'].remove(owned['id'])
-    need(value == before, 'UNRELATED_GRAPH_CHANGED')
-    return owned
+        # Both ID lists must be clean first. A repeated ID would vanish with our own link.
+        links, linked = server.identifiers(owned['roles']), server.identifiers(readonly['rules'])
+        need(type(owned['id']) is int and 100 <= owned['id'] < 2**31 and
+             owned['rule'] == PREDICATE and links in ([], [readonly['id']]), 'RULE_COLLISION')
+        need((owned['id'] in linked) == bool(links), 'LINK_MISMATCH')
+        catalog['rules'].remove(owned)
+        readonly['rules'] = [i for i in linked if i != owned['id']]
+    summary = server.summarize(catalog, value['me'], value['processed'], value['config'], username)
+    summary['two_pass_observation_equal'] = True
+    # The digest covers every ID, link, user, rule condition and policy content. It does
+    # not cover the names of other roles, policies and rules, or the token lifetime.
+    need(server.digest(summary) == expected, 'BASELINE_CHANGED')
+    return readonly['id'], owned
 
 
-class Engine:
-    def __init__(self, host, compact, server, api, expected=OBSERVED):
-        self.h, self.t, self.s, self.api, self.expected = host, compact, server, api, expected
+class ServerRule:
+    """The analyst's Dashboard login gets the built-in readonly role on the Server."""
+    def __init__(self, host, compact, server, inventory, api, expected):
+        self.h, self.t, self.s, self.i = host, compact, server, inventory
+        self.api, self.expected = api, expected
 
-    def secure(self, inhibited):
+    def dashboard(self):
+        """The analyst's path must be the reviewed one before access is given."""
         h, t = self.h, self.t
+        t.wiring(h, False)
         t.installed(h, t.decode_receipt(h.read(t.RECEIPT)))
-        t.wiring(h, inhibited)
-        for name in ('wazuh-indexer', 'wazuh-manager', 'filebeat'):
-            need(h.run(['/usr/bin/systemctl', 'is-active', name]).strip() == b'active', 'SERVICE_HEALTH')
-        if inhibited:
-            t.stopped(h)
-        else:
-            need(h.info('ActiveState') == 'active' and int(h.info('MainPID')) > 0, 'DASHBOARD_HEALTH')
+        for unit in ('wazuh-indexer', 'wazuh-manager', 'filebeat', 'wazuh-dashboard'):
+            state = h.run(['/usr/bin/systemctl', 'show', unit, '--property=ActiveState', '--value'])
+            need(state.strip() == b'active', 'SERVICE_HEALTH')
+        self.settings(h.read(UI, root=False))
 
-    def ui_read(self):
-        raw = self.h.read(UI, root=False)
-        meta = self.h.metadata(UI)
-        # Atomic replacement cannot preserve unknown extended ACL/security metadata.
-        self.h.ui_metadata()
-        return raw, meta
+    def settings(self, raw):
+        """Exactly the reviewed read-only list and tenancy, each given once."""
+        try:
+            values = self.i.load_config(types.SimpleNamespace(open=lambda mode: io.BytesIO(raw)))
+            roles, tenancy = (self.i.resolve_setting(values, 'opensearch_security.' + name)
+                              for name in ('readonly_mode.roles', 'multitenancy.enabled'))
+        except Exception:  # The file holds secrets, and a parser error can quote them.
+            raise HumanError('UI_SETTINGS') from None
+        # A listed role loses every app except Home and Dashboards.
+        need(not (type(roles) is list and ROLE in roles), 'UI_LABEL_PRESENT')
+        need(roles == ['kibana_read_only'] and tenancy is False, 'UI_SETTINGS')
+
+    def state(self):
+        return own_rule(self.s, self.api.snapshot(), self.api.username, self.expected)
+
+    def write(self, action, readonly_id, rule_id):
+        """Name the failed write. Only the next complete read decides what is true."""
+        try:
+            self.api.mutate(action, readonly_id, rule_id)
+        except HumanError as error:
+            raise HumanError(action.upper() + '_' + str(error)) from None
+        except (OSError, http.client.HTTPException, self.s.InventoryError):
+            raise HumanError(action.upper() + '_UNCONFIRMED') from None
 
     def preflight(self):
-        need(not self.h.exists(JOURNAL), 'STATE_EXISTS')
-        self.secure(False)
-        snapshot = self.api.snapshot()
-        readonly_id = initial_contract(self.s, snapshot, self.api.username, self.expected)
-        before, meta = self.ui_read()
-        return snapshot, readonly_id, before, ui_candidate(before), meta
-
-    def save(self, state, phase):
-        state = dict(state, phase=phase)
-        self.h.put(JOURNAL, encoded(state), expected=self.h.read(JOURNAL)
-                   if self.h.exists(JOURNAL) else None, metadata=(0o400, 0, 0))
-        return state
-
-    def prepare(self):
-        snapshot, role, before, after, meta = self.preflight()
-        # No permission/UI change here. Exact-only reuse handles a crash between backups.
-        self.h.mkdir(STATE)
-        for path, raw in ((BEFORE_UI, before), (AFTER_UI, after)):
-            self.t.put_known(self.h, path, raw, (None, raw), metadata=(0o400, 0, 0))
-        return self.save({'schema': 1, 'before': snapshot, 'readonly_id': role,
-                          'rule_id': None, 'username': self.api.username,
-                          'before_sha256': self.t.sha(before), 'after_sha256': self.t.sha(after),
-                          'ui_metadata': meta, 'observed_sha256': self.expected}, 'prepared')
-
-    def load(self):
-        state = self.t.parse_json(self.h.read(JOURNAL))
-        keys = {'schema', 'before', 'readonly_id', 'rule_id', 'username',
-                'before_sha256', 'after_sha256', 'ui_metadata', 'observed_sha256', 'phase'}
-        need(type(state) is dict and set(state) == keys and state['schema'] == 1
-             and type(state['schema']) is int and state['phase'] in PHASES
-             and state['username'] == self.api.username and
-             state['observed_sha256'] == self.expected, 'JOURNAL')
-        role = initial_contract(self.s, state['before'], self.api.username, self.expected)
-        need(state['readonly_id'] == role and type(state['readonly_id']) is int and
-             (state['rule_id'] is None or (type(state['rule_id']) is int and
-              100 <= state['rule_id'] < 2**31)), 'JOURNAL')
-        before, after = self.h.read(BEFORE_UI), self.h.read(AFTER_UI)
-        need(self.t.sha(before) == state['before_sha256'] and
-             self.t.sha(after) == state['after_sha256'] and after == ui_candidate(before), 'BACKUP')
-        meta = state['ui_metadata']
-        need(type(meta) is list and len(meta) == 3 and
-             all(type(x) is int and x >= 0 for x in meta) and meta[0] <= 0o777 and
-             not meta[0] & 0o022, 'JOURNAL_METADATA')
-        return state, before, after
-
-    def current(self, state):
-        return projection(self.api.snapshot(), state['before'], state['readonly_id'],
-                          state['rule_id'], state['phase'] != 'prepared')
-
-    def ui_check(self, state, before, after):
-        raw, meta = self.ui_read()
-        need(raw in (before, after) and meta == state['ui_metadata'], 'UI_CHANGED')
-        return raw
+        self.dashboard()
+        need(self.state()[1] is None, 'RULE_PRESENT')
 
     def install(self):
-        self.t.inhibit(self.h)  # Persistent before ANY Server or UI mutation.
-        self.secure(True)
-        state, before, after = self.load()
-        need(state['phase'] not in ('rollback-intent', 'rolled-back', 'baseline-running'), 'ROLLBACK_STATE')
-        self.ui_check(state, before, after)
-        owned = self.current(state)
+        self.dashboard()
+        role, owned = self.state()
         if owned is None:
-            need(state['rule_id'] is None and state['phase'] in ('prepared', 'create-intent'), 'OWN_RULE_MISSING')
-            state = self.save(state, 'create-intent')
-            self.api.mutate('create', state['readonly_id'], None)
-            owned = self.current(state)  # Also the recovery path for a lost POST response.
-            need(owned is not None and owned['roles'] == [], 'CREATE_READBACK')
-        state = dict(state, rule_id=owned['id'])
-        if owned['roles'] == []:
-            state = self.save(state, 'created')
-            state = self.save(state, 'link-intent')
-            self.api.mutate('link', state['readonly_id'], state['rule_id'])
-        owned = self.current(state)
-        need(owned is not None and owned['roles'] == [state['readonly_id']], 'LINK_READBACK')
-        state = self.save(state, 'linked')
-        state = self.save(state, 'ui-intent')
-        self.h.put(UI, after, expected=self.ui_check(state, before, after),
-                   metadata=state['ui_metadata'], root=False)
-        self.check_installed(state, before, after)
-        self.save(state, 'installed')
-
-    def check_installed(self, state, before, after):
-        owned = self.current(state)
-        need(owned is not None and owned['roles'] == [state['readonly_id']] and
-             self.ui_check(state, before, after) == after, 'NOT_INSTALLED')
+            self.write('create', role, None)
+            role, owned = self.state()
+            need(owned is not None, 'CREATE_READBACK')
+        if not owned['roles']:
+            self.write('link', role, owned['id'])
+            role, owned = self.state()
+        need(owned is not None and owned['roles'] == [role], 'LINK_READBACK')
 
     def check(self):
-        self.secure(False)
-        state, before, after = self.load()
-        need(state['phase'] in ('installed', 'running'), 'PHASE')
-        self.check_installed(state, before, after)
-
-    def resume(self, baseline=False):
-        self.t.inhibit(self.h)
-        self.secure(True)
-        state, before, after = self.load()
-        if baseline:
-            need(state['phase'] in ('rolled-back', 'baseline-running'), 'PHASE')
-            need(self.current(state) is None and
-                 self.ui_check(state, before, after) == before, 'NOT_ROLLED_BACK')
-        else:
-            need(state['phase'] in ('installed', 'running'), 'PHASE')
-            self.check_installed(state, before, after)
-        try:
-            self.h.remove(self.t.INHIBIT, self.t.DENY)
-            self.h.control('daemon-reload')
-            self.t.check(self.h)  # Original TLS guard + patch remain mandatory.
-            self.h.control('start')
-            self.secure(False)
-            self.save(state, 'baseline-running' if baseline else 'running')
-        except BaseException:
-            self.t.inhibit(self.h)
-            raise
+        self.dashboard()
+        role, owned = self.state()
+        need(owned is not None and owned['roles'] == [role], 'NOT_INSTALLED')
 
     def rollback(self):
-        self.t.inhibit(self.h)
-        self.secure(True)
-        state, before, after = self.load()
-        self.ui_check(state, before, after)  # Refuse unknown UI before API writes.
-        owned = self.current(state)
-        # Journal ownership intent before changes; absent/half-installed states are supported.
-        state = self.save(state, 'rollback-intent')
+        # Removing access must not depend on the Dashboard, a service or the TLS patch.
+        role, owned = self.state()
+        if owned is not None and owned['roles']:
+            self.write('unlink', role, owned['id'])
+            role, owned = self.state()
+            need(owned is not None and not owned['roles'], 'UNLINK_READBACK')
         if owned is not None:
-            state = dict(state, rule_id=owned['id'])
-            state = self.save(state, 'rollback-intent')
-            if owned['roles']:
-                self.api.mutate('unlink', state['readonly_id'], state['rule_id'])
-                owned = self.current(state)
-                need(owned is not None and owned['roles'] == [], 'UNLINK_READBACK')
-            self.api.mutate('delete', state['readonly_id'], state['rule_id'])
-        need(self.current(state) is None, 'DELETE_READBACK')
-        self.h.put(UI, before, expected=self.ui_check(state, before, after),
-                   metadata=state['ui_metadata'], root=False)
-        need(self.ui_check(state, before, after) == before, 'UI_ROLLBACK')
-        self.save(state, 'rolled-back')  # Keep inhibition/private state; no auto restart.
+            self.write('delete', role, owned['id'])
+            role, owned = self.state()
+        need(owned is None, 'DELETE_READBACK')
 
-    def restore(self):
-        # Deliberate reactivation after an accepted rollback, never an implicit retry.
-        self.t.inhibit(self.h)
-        self.secure(True)
-        state, before, after = self.load()
-        need(state['phase'] in ('rolled-back', 'baseline-running'), 'PHASE')
-        need(self.current(state) is None and self.ui_check(state, before, after) == before,
-             'NOT_ROLLED_BACK')
-        self.save(dict(state, rule_id=None), 'prepared')
-        self.install()  # Same fixed rule name/predicate, newly resolved returned ID.
+
+class IndexerRole:
+    """One role with two reviewed definitions. Every other grant must stay as it is."""
+    def __init__(self, baseline, inputs, roles, admin, analyst=None):
+        self.b, self.roles, self.admin, self.analyst = baseline, roles, admin, analyst
+        self.expected, self.preserved = inputs
+
+    def exchange(self, client, method, path, body=None):
+        """Only the two requests that the reviewed GET-only client does not offer."""
+        need((client.username, method, path) in (('admin', 'PUT', ROLE_ROUTE),
+                                                 ('socanalyst', 'GET', SAVED_OBJECTS)), 'ROUTE')
+        reader = client.reader
+        reader.requests += 1
+        need(reader.requests <= 48, 'REQUEST_LIMIT')
+        peer = client.connect()  # CA, name and exact peer pin before any credential.
+        connection = response = None
+        try:
+            connection = http.client.HTTPConnection('127.0.0.1', 9200, timeout=reader.timeout())
+            connection.sock = peer
+            headers = {'Host': '127.0.0.1:9200', 'Authorization': 'Basic ' + client.basic,
+                       'Accept': 'application/json', 'Accept-Encoding': 'identity',
+                       'Connection': 'close'}
+            if body is not None:
+                headers['Content-Type'] = 'application/json'
+                client.wrote = True  # From here on the change may be real, whatever comes back.
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            if response.status != 200:
+                return response.status, None  # An error body is never read or printed.
+            need(response.getheader('Content-Encoding', 'identity') == 'identity' and
+                 response.getheader('Content-Type', '').split(';')[0].strip().lower() ==
+                 'application/json', 'INDEXER_RESPONSE')
+            return 200, client.server.decode(reader.read_body(response, peer))
+        finally:
+            if response is not None:
+                response.close()
+            if connection is not None:
+                connection.close()
+            else:
+                peer.close()
+
+    def live(self):
+        """Name the reviewed definition that is live now. Any third one is drift."""
+        value = self.admin.request('GET', ROLE_ROUTE).get(ROLE)
+        need(type(value) is dict, 'ROLE_MISSING')
+        for name, role in self.roles.items():
+            if {key: value.get(key) for key in role} == role:
+                return name
+        raise HumanError('ROLE_DRIFT')
+
+    def verify(self, name):
+        """The reviewed roles, mappings, user grants and own_index; only read actions."""
+        expected = dict(self.expected)
+        expected['socanalyst'] = dict(expected['socanalyst'], role=self.roles[name])
+        self.b.administrative_baseline(self.admin, expected, self.preserved)
+
+    def analyst_access(self, readable):
+        """As the analyst: own role only, agents 001/002 but not 000, saved objects."""
+        zero = self.b.count(self.admin.request('GET', self.b.SEARCH['000']))
+        self.b.principal_baseline(self.analyst, zero)
+        status, value = self.exchange(self.analyst, 'GET', SAVED_OBJECTS)
+        need(status == (200 if readable else 403), f'SAVED_OBJECTS_HTTP_{status}')
+        need(not readable or self.b.count(value) > 0, 'SAVED_OBJECTS_EMPTY')
+
+    def change(self, target):
+        before = self.live()
+        if before != target:
+            self.verify(before)
+            try:
+                status = self.exchange(self.admin, 'PUT', ROLE_ROUTE, encoded(self.roles[target]))[0]
+            except (OSError, http.client.HTTPException, self.admin.server.InventoryError):
+                raise HumanError('ROLE_WRITE_UNCONFIRMED') from None
+            need(status == 200, f'ROLE_WRITE_HTTP_{status}')
+        self.verify(target)
+
+    def preflight(self):
+        need(self.live() == 'previous', 'ROLE_ALREADY_CHANGED')
+        self.verify('previous')
+        self.analyst_access(readable=False)
+
+    def install(self):
+        self.change('current')
+
+    def check(self):
+        live = self.live()
+        self.verify(live)  # Only an otherwise reviewed state may be called "not installed".
+        need(live == 'current', 'NOT_INSTALLED')
+        self.analyst_access(readable=True)
+
+    def rollback(self):
+        self.change('previous')
+
+
+def private_stage():
+    """Root on a real console, running from the private stage and nowhere else."""
+    need(sys.platform == 'linux' and os.geteuid() == 0 and
+         sys.stdin.isatty() and sys.stdout.isatty() and str(HERE) == STAGE, 'ROOT_STAGE_CONSOLE')
+    for path in (Path('/root'), Path(STAGE).parent, Path(STAGE)):
+        item = path.lstat()
+        need(stat.S_ISDIR(item.st_mode) and item.st_uid == item.st_gid == 0
+             and stat.S_IMODE(item.st_mode) == 0o700, 'STAGE_DIRECTORY')
+
+
+def public_host_id(host, compact):
+    """The acceptance helper asks for this name. Nothing else in the file is shown."""
+    import yaml
+    raw = host.read(compact.CONFIG, root=False)
+    compact.configuration(raw)
+    host_id = next(iter(yaml.safe_load(raw)['hosts'][0]))
+    need(type(host_id) is str and re.fullmatch('[A-Za-z0-9_-]{1,64}', host_id), 'PUBLIC_HOST_ID')
+    return host_id
+
+
+def server_plane(action, host, compact, server, baseline, inventory, opened):
+    # Rollback needs no Dashboard file, so a changed one cannot block it.
+    host_id = None if action == 'rollback' else public_host_id(host, compact)
+    client = server.Client(server.make_context(), diagnostics=True)
+    opened.append(client)
+    client.request('GET', '/')
+    client.wrong_hostname_probe()
+    print('PASS pinned localhost Server TLS and hostname rejection; no credentials sent yet')
+    username = baseline.secret('Existing SERVER administrator username (not Indexer admin): ')
+    password = baseline.secret('Existing SERVER administrator password: ')
+    client.deadline = time.monotonic() + 240
+    client.authenticate(username, password)
+    rule = ServerRule(host, compact, server, inventory, API(server, client, username), OBSERVED)
+    getattr(rule, action)()
+    if host_id is not None:
+        print('PUBLIC Server host ID for reviewed acceptance: ' + host_id)
+
+
+def indexer_plane(action, server, baseline, opened):
+    inputs = baseline.public_inputs(server)
+    roles = {name: server.decode(source(file)) for name, file in ROLE_FILES.items()}
+    context = baseline.tls_context()
+
+    def client(username, password):
+        value = baseline.IndexerClient(server, context, username, password)
+        opened.append(value)
+        return value
+
+    probe = client('admin', 'unused-not-sent')
+    probe.wrong_hostname_probe()
+    probe.connect().close()
+    print('PASS pinned Indexer TLS and hostname rejection; no credentials sent yet')
+    secrets = [('admin', baseline.secret('Existing INDEXER admin password: '))]
+    if action in ('preflight', 'check'):
+        secrets.append(('socanalyst', baseline.secret('Existing socanalyst INDEXER password: ')))
+    # Typing time is outside the network budget, which starts with these clients.
+    getattr(IndexerRole(baseline, inputs, roles, *(client(*item) for item in secrets)), action)()
+
+
+def reason(error, server, compact, baseline, client):
+    """Fixed codes only: ours, the reused modules', or the reader's safe diagnostics."""
+    for kind in (HumanError, getattr(compact, 'CompactError', HumanError),
+                 getattr(baseline, 'BaselineError', HumanError)):
+        if isinstance(error, kind):
+            return str(error)
+    if server is None:
+        return 'STARTUP'
+    return server.failure_details(error, client).removeprefix('operation=NOT_STARTED; ')
 
 
 def main(argv=None):
-    client = password = None
+    server = compact = baseline = None
+    opened = []
     try:
         argv = sys.argv[1:] if argv is None else argv
-        need(len(argv) == 1 and argv[0] in ('preflight', 'prepare', 'install', 'resume',
-             'check', 'rollback', 'resume-baseline', 'restore'), 'ARGUMENTS')
-        need(sys.platform == 'linux' and os.geteuid() == 0 and
-             sys.stdin.isatty() and sys.stdout.isatty() and str(HERE) == STAGE, 'ROOT_STAGE_CONSOLE')
-        for path in (Path('/root'), Path(STAGE).parent, Path(STAGE)):
-            item = path.lstat()
-            need(stat.S_ISDIR(item.st_mode) and item.st_uid == item.st_gid == 0
-                 and stat.S_IMODE(item.st_mode) == 0o700, 'STAGE_DIRECTORY')
-        server, compact = modules()
-
-        class Host(compact.LinuxHost):
-            def ui_metadata(self):
-                import pwd
-                import grp
-                item = os.lstat(UI)
-                need(item.st_uid in (0, pwd.getpwnam('wazuh-dashboard').pw_uid) and
-                     item.st_gid in (0, grp.getgrnam('wazuh-dashboard').gr_gid) and
-                     not os.listxattr(UI, follow_symlinks=False), 'UI_METADATA')
-
-        host = Host()  # Disables core dumps, establishes private umask.
-        import yaml
-        connection_raw = host.read(compact.CONFIG, root=False)
-        compact.configuration(connection_raw)
-        connection = yaml.safe_load(connection_raw)
-        host_id = next(iter(connection['hosts'][0]))
-        need(type(host_id) is str and re.fullmatch('[A-Za-z0-9_-]{1,64}', host_id), 'PUBLIC_HOST_ID')
+        need(len(argv) == 2 and argv[0] in PLANES and argv[1] in ACTIONS, 'ARGUMENTS')
+        plane, action = argv
+        private_stage()
+        for name in PINS:
+            source(name)
+        server, compact, baseline, inventory = map(load, (
+            'collect_server_inventory.py', 'compact_operator.py',
+            'collect_human_baseline.py', 'collect_dashboard_inventory.py'))
+        host = compact.LinuxHost()  # Disables core dumps, establishes private umask.
         need(input('Type REVIEWED-RELEASED-HUMAN only for this separately approved action: ')
              == 'REVIEWED-RELEASED-HUMAN', 'RELEASE_GATE')
-        client = server.Client(server.make_context())
-        client.request('GET', '/')
-        client.wrong_hostname_probe()
-        print('PASS pinned localhost Server TLS and hostname rejection; no credentials sent yet')
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', getpass.GetPassWarning)
-            username = getpass.getpass('Existing SERVER administrator username (not Indexer admin): ')
-            password = getpass.getpass('Existing SERVER administrator password: ')
-        client.deadline = time.monotonic() + 240
-        client.authenticate(username, password)
-        password = None
-        engine = Engine(host, compact, server, API(server, client, username))
-        if argv[0] == 'resume-baseline':
-            engine.resume(baseline=True)
+        if plane == 'server':
+            server_plane(action, host, compact, server, baseline, inventory, opened)
         else:
-            getattr(engine, argv[0])()
-        print('PASS scoped human readonly: ' + argv[0])
-        print('PUBLIC Server host ID for reviewed acceptance: ' + host_id)
-        print('STOP POINT: configuration check only; actual analyst acceptance and Phase 1 closure pending')
+            indexer_plane(action, server, baseline, opened)
+        print('PASS analyst read-only access: ' + plane + ' ' + action)
+        print('STOP POINT: configuration only; analyst acceptance and Phase 1 closure pending')
         return 0
     except (Exception, KeyboardInterrupt) as error:
-        code = str(error) if isinstance(error, HumanError) else 'IO_API_OR_TOOL'
-        print('STOP scoped human readonly: ' + code + '; preserve private state; no automatic retry')
+        # A lost reply can hide a write that worked. A STOP never means "no access".
+        wrote = any(getattr(client, 'wrote', False) for client in opened)
+        print('STOP analyst read-only access: ' +
+              reason(error, server, compact, baseline, opened[-1] if opened else None) +
+              ('; this run sent a write, access may have changed' if wrote else
+               '; this run sent no write') +
+              '; no automatic retry')
         return 1
     finally:
-        password = None
-        if client is not None:
-            client.token = None  # Reference release, not secure erasure.
+        for client in opened:  # Reference release, not secure erasure.
+            client.token = client.basic = None
 
 
 if __name__ == '__main__':

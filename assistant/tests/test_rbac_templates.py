@@ -128,6 +128,27 @@ class RbacTemplateContractTests(unittest.TestCase):
             }],
         )
 
+    def test_saved_objects_role_adds_exactly_one_read_block(self):
+        # The Dashboard reads index patterns and dashboards from .kibana with the
+        # analyst's own login. The accepted role file itself stays unchanged.
+        extended = load_json("indexer-role_socanalyst_ro_saved_objects.json")
+        added = extended["index_permissions"].pop()
+        self.assertEqual(extended, self.soc_role)
+        self.assertEqual(
+            added,
+            {
+                "index_patterns": [".kibana"],
+                "dls": "",
+                "fls": [],
+                "masked_fields": [],
+                "allowed_actions": [
+                    "indices:data/read/get",
+                    "indices:data/read/mget*",
+                    "indices:data/read/search",
+                ],
+            },
+        )
+
     def test_assistant_role_has_only_search_and_get(self):
         self.assertEqual(self.assistant_role["cluster_permissions"], [])
         self.assertEqual(self.assistant_role["tenant_permissions"], [])

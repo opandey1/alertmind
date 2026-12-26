@@ -29,9 +29,9 @@ An outcome closes only when its required evidence is recorded and accepted.
 | P1-01 | Reviewed, deployable broker TLS package | Existing shared-client candidate/actual-client fixture; compact startup check; exact supported package; scoped install, private backup and interruption-safe recovery instructions; focused independent review | Complete: focused approvals owner-confirmed for `7e53ecd`, `d5741e9`, `9dda08b` and `6ca2090`; new original-VM entry/packet still requires its own review/release |
 | P1-02 | Disposable-clone deployment rehearsal | New package installs, starts securely, rejects drift, survives interrupted installation in a stopped state and restores a verified secure configuration | Complete recorded owner-executed checkpoints, 3 October: E3/E4, expected exit 73, native inhibitor/guard refusals, rollback, secure restoration and final pause; not actual broker acceptance |
 | P1-03 | Actual Dashboard broker TLS and continuity | Actual login, scoped Server read and refresh/re-authentication path; correct peer identity; synthetic negative TLS tests; administrator and two saved dashboards preserved | Complete scoped recorded checkpoints: original deployment and trusted L6 PASS; owner confirms focused reviewer acceptance of retained synthetic retry plus trusted reauthentication. Actual issued-token HTTP-401 retry remains NOT TESTED; no reviewer artifact supplied here |
-| P1-04 | Exact human read-only configuration | Actual Dashboard authorization context and matching rules; fresh relevant permission baseline; exact `socanalyst` Server mapping and read-only UI label; owner decision on broader Server reads | Pending installation/acceptance. Broader scope and complete H3 baseline accepted; [6 October actual scoped-account/current-rule result](../evidence/rbac/dashboard-context-result-2026-10-06.md) completed with normal logout/no extra changes. Neither admin predicate matched; readonly resolved by name. [Exact mapping/UI/recovery package](runbooks/rbac-human-readonly-deployment.md) implemented offline, awaiting focused review and separate live release; no mapping/UI mutation yet |
-| P1-05 | Human allow/deny acceptance | Fresh analyst session can perform approved reads and view both dashboards; agent 000 excluded from alert data; backend writes/admin/actions denied using reviewed safe probes; administrator still works | Pending |
-| P1-06 | Recovery, evidence and Phase 1 closure | Scoped rollback and secure restoration of the new changes; sanitized results and limitations; focused independent approval of the deployed path and acceptance record | Pending |
+| P1-04 | Exact human read-only configuration | Actual Dashboard authorization context and matching rules; fresh relevant permission baseline; exact `socanalyst` Server mapping; read access to saved objects (`.kibana`); analyst role absent from the read-only UI list; owner decisions on broader Server reads and on the `.kibana` read | **Rework.** The October package was installed on 6 October as designed, but its UI label hides the Wazuh pages and Discover from the analyst, and the Indexer role cannot read saved objects. Broader Server scope, the complete H3 baseline and the [6 October scoped-account result](../evidence/rbac/dashboard-context-result-2026-10-06.md) stay accepted. The [corrected package](runbooks/rbac-human-readonly-deployment.md) awaits focused re-review and a separate live release. The owner approved the `.kibana` read on 25 December |
+| P1-05 | Human allow/deny acceptance | Fresh analyst session can perform approved reads and view both dashboards; agent 000 excluded from alert data; backend writes/admin/actions denied using reviewed safe probes; administrator still works | On hold until the corrected package is live. M6 has not been run. The three deliberate write probes stay NOT TESTED; the [runbook](runbooks/rbac-human-readonly-deployment.md) names the other evidence that the reviewer accepts, and its conditions |
+| P1-06 | Recovery, evidence and Phase 1 closure | Scoped rollback and secure restoration of the new changes; sanitized results and limitations; focused independent approval of the deployed path and acceptance record | Pending. The deployed TLS path has a reviewer approval of 24 December; the human read-only path needs the corrected package |
 
 Do not replay P1-00's completed rotation/revocation, enrollment or reboot drills.
 Refresh only the current invariants relevant to the upcoming change during its
@@ -80,8 +80,8 @@ not continuous integrity monitoring or protection against privileged writers.
 After TLS acceptance, observe the **actual** Dashboard context and every
 matching Server rule. Do not invent a browser-controlled context, numeric role
 ID or wildcard mapping. Preserve the existing Indexer DLS and read-only grants.
-Add only the reviewed Server mapping and exact Dashboard read-only role label;
-UI hiding is not backend authorization.
+Add only the reviewed Server mapping and the reviewed `.kibana` read block. Leave
+the Dashboard read-only list unchanged. UI hiding is not backend authorization.
 
 Wazuh documents a separate Server `readonly` mapping with `run_as=true`.
 Our narrow Indexer scope is retained rather than copying the guide's wildcard
@@ -160,6 +160,17 @@ predicate and fail-safe probe and explicitly settle the unrun agent-action/write
 rows. Offline implementation does not close P1-04, P1-05 or P1-06 or authorize VM
 installation. Earlier failed attempts and unknown guest-freeze/DB-exit cause stay
 retained; completed recovery is not a cause or continuous-health proof.
+
+25 December follow-up: the October package described above was installed on 6
+October. The 24 December review approved the deployed TLS path and rejected the
+human package, because its UI label hides the Wazuh pages and Discover from the
+analyst and the Indexer role cannot read saved objects. M6 is on hold and was
+not run. The [reworked package](runbooks/rbac-human-readonly-deployment.md) adds
+only the Server rule and the `.kibana` read block, and touches no Dashboard file
+or service. The owner approved the `.kibana` read on 25 December. Two focused
+reviews on 26 December asked for changes, which await re-review. Then it needs one
+separately released window: October rollback, corrected install, recovery
+exercise, then M6. See the [review notes](reviews/human-readonly-rework-2026-12-25.md).
 
 ## 5. Trusted lab boundary and deferred work
 
