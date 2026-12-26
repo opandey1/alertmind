@@ -414,6 +414,7 @@ The review judged the architecture distinction-level and faulted **measurement v
 - **Self-generation bias** — the analyst built the attacks and knows the answers; the unassisted 20/20 accuracy ceiling is optimistic.
 - **Small-model reliability** — an earlier llama3.1 run and retained Qwen pilots exposed malformed/truncated-output risk; the accepted operational and strict pairs are 40/40 valid for all three models, with Qwen using structured output plus the unchanged runtime validator.
 - **Redaction is risk-reduction, not a guarantee** (§3.1).
+- **Egress consent covers the configured address only.** The alert text can still leave without consent in two cases: a local server answers with a redirect, or a proxy is set in the environment without an exception for localhost (`NO_PROXY`). Only synthetic or approved telemetry may be pasted today. This has to be closed before live alerts are connected.
 - **Small n (20), single environment, one accepted pair per comparison model** — results are directional, not statistically powered. Three models were measured: `llama3.1:8b` (local, `temperature=0`; historical pair byte-identical), `qwen3:8b` (local, explicit sampling config and seed, but candidate/final outputs differed), and `gpt-5.5-2026-04-23` (hosted, pinned snapshot, stochastic vendor-default reasoning effort).
 - **Learning effect** — the assisted pass is a second exposure to the same corpus; a washout and randomised order mitigate but do **not** eliminate it (no counterbalanced crossover was run). The bias runs toward an apparent speed-up.
 
