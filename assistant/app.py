@@ -24,7 +24,7 @@ import streamlit as st
 from redact import redact_alert
 from views import apply_view
 from prompts import get_system_prompt, build_user_prompt
-from llm import call_llm, display_endpoint, parse_response
+from llm import START_ENV, call_llm, display_endpoint, parse_response
 from schema import validate_output
 from scoring import score_alert, aggregate
 
@@ -60,6 +60,15 @@ def show_scores(title, rows, labels):
         column.metric(label, f"{counts[key]}/{len(rows)}")
 
 
+def use_typed_key(variable, field):
+    """Use the API key that was typed. A cleared field goes back to the shell or .env."""
+    key = st.session_state[field].strip() or START_ENV.get(variable)
+    if key:
+        os.environ[variable] = key
+    else:
+        os.environ.pop(variable, None)
+
+
 from paste_core import provider_endpoint
 from ui_helpers import show_alert_header, show_answer, without_broken_unicode
 
@@ -90,30 +99,24 @@ if provider != "mock":
             "openai": "OPENAI_BASE_URL",
             "ollama": "OLLAMA_BASE_URL",
         }.get(provider)
-        default_base = {
-            "ollama": os.environ.get(
-                "OLLAMA_BASE_URL", "http://localhost:11434/v1"
-            ),
-            "openai": os.environ.get(
-                "OPENAI_BASE_URL", "https://api.openai.com/v1"
-            ),
-            "anthropic": "(fixed)",
-        }[provider]
+        start_base = START_ENV.get(base_var) or {
+            "ollama": "http://localhost:11434/v1",
+            "openai": "https://api.openai.com/v1",
+        }.get(provider)
         # Both fields need a key. Their defaults follow what is typed, and without a key
         # Streamlit would treat them as new fields and drop every second edit.
         if provider != "anthropic":
-            base = st.text_input("Base URL", value=default_base, key=f"base_url_{provider}",
+            base = st.text_input("Base URL", value=os.environ.get(base_var) or start_base,
+                                 key=f"base_url_{provider}", placeholder=start_base,
                                  help="Ollama: http://localhost:11434/v1 · "
                                       "NVIDIA: https://integrate.api.nvidia.com/v1 · "
                                       "OpenAI: https://api.openai.com/v1")
-            if base:
-                os.environ[base_var] = base.strip()
+            os.environ[base_var] = base.strip() or start_base
         existing = os.environ.get(key_var, "")
-        api_key = st.text_input(f"{key_var}", value="", type="password", key=f"api_key_{provider}",
-                                placeholder="already set from env/.env" if existing else "paste key")
-        if api_key:
-            os.environ[key_var] = api_key.strip()
-        src = ("typed here" if api_key else ("env/.env" if existing else "NOT SET"))
+        st.text_input(f"{key_var}", value="", type="password", key=f"api_key_{provider}",
+                      placeholder="already set" if existing else "paste key",
+                      on_change=use_typed_key, args=(key_var, f"api_key_{provider}"))
+        src = "NOT SET" if not existing else "env/.env" if existing == START_ENV.get(key_var) else "typed here"
         if provider == "ollama" and not existing:
             st.caption("Ollama needs no key.")
         else:

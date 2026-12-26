@@ -75,6 +75,7 @@ def load_env_file(path=None):
 
 
 load_env_file()
+START_ENV = dict(os.environ)  # The shell and .env, before the app's sidebar changes anything.
 
 _TIMEOUT = 300
 _MAX_TOKENS = 1024

@@ -19,6 +19,7 @@ os.environ.setdefault("ALERTMIND_TIMING", str(PROJECT_ROOT / "measurement" / "ti
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+import llm  # noqa: E402
 import paste_core  # noqa: E402,F401  (imported so that its model call can be patched)
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT  # noqa: E402
 
@@ -309,6 +310,29 @@ class EndpointStateTests(unittest.TestCase):
             used = [os.environ[f"{name}_{field}"] for name in ("OPENAI", "OLLAMA")
                     for field in ("BASE_URL", "API_KEY")]
             self.assertEqual(used, [hosted, "hosted-key", local, "local-key"])
+            self.assertIn("typed here", shown(app.caption))
+
+    def test_a_cleared_field_goes_back_to_the_value_at_the_start(self):
+        for start in ({}, {"OLLAMA_BASE_URL": "http://127.0.0.1:1/start", "OLLAMA_API_KEY": "start-key"}):
+            with self.subTest(start=start), patch.dict(os.environ), patch.dict(llm.START_ENV):
+                for environment in (os.environ, llm.START_ENV):
+                    for name in ("OLLAMA_BASE_URL", "OLLAMA_API_KEY"):
+                        environment.pop(name, None)
+                    environment.update(start)
+                app = configure("ollama")
+                expected = {"OLLAMA_BASE_URL": "http://localhost:11434/v1", "OLLAMA_API_KEY": None, **start}
+                for url, key, used, source in (
+                        ("http://127.0.0.1:2/typed", "typed-key", None, "typed here"),
+                        ("", "", expected, "env/.env" if start else "Ollama needs no key"),
+                        ("http://127.0.0.1:3/again", "again", None, "typed here")):
+                    widget(app.text_input, "Base URL").set_value(url and f" {url} ")
+                    widget(app.text_input, "OLLAMA_API_KEY").set_value(key and f" {key} ")
+                    app.run(timeout=30)
+                    used = used or {"OLLAMA_BASE_URL": url, "OLLAMA_API_KEY": key}
+                    self.assertEqual({name: os.environ.get(name) for name in used}, used)
+                    self.assertIn(source, shown(app.caption))
+                    self.assertIn(used["OLLAMA_BASE_URL"], shown(app.text))
+                    self.assertEqual(widget(app.text_input, "Base URL").placeholder, expected["OLLAMA_BASE_URL"])
 
     def test_changed_base_url_marks_the_answer_until_it_is_restored(self):
         first, other = "http://127.0.0.1:11434/v1", "http://127.0.0.1:11435/v1"
