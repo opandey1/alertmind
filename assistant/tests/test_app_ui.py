@@ -135,18 +135,31 @@ class PlainTextTests(unittest.TestCase):
         self.assertIn(PAYLOAD, shown(app.text))
 
     def test_model_name_and_endpoint_are_never_rendered_as_markdown(self):
-        value = f"`{PAYLOAD}`"  # Backticks would end a code span in a label.
-        for provider, base, run in (("ollama", "http://127.0.0.1:9/", triage),
-                                    ("ollama", "http://127.0.0.1:9/", paste),
-                                    ("openai", "https://external.example/", paste)):
+        model = f"`{PAYLOAD}`"  # Backticks would end a code span in a label.
+        for provider, base, run in (("ollama", "http://127.0.0.1:9/**bold**", triage),
+                                    ("ollama", "http://127.0.0.1:9/**bold**", paste),
+                                    ("openai", "https://external.example/**bold**", paste)):
             with self.subTest(provider=provider, tab=run.__name__), patch.dict(os.environ), \
                     patch("streamlit.spinner") as spinner:
-                app = configure(provider, Model=value, Base_URL=base + value)
-                self.assertIn(base + value, shown(app.text))  # In the Paste tab, before the call.
+                app = configure(provider, Model=model, Base_URL=base)
+                self.assertIn(base, shown(app.text))  # In the Paste tab, before the call.
                 run(json.dumps(VALID), app=app)
                 self.assertEqual(len(app.exception), 0)
-                self.assertLessEqual(types_showing(app, value), PLAIN | {"text_input"})
-                self.assertNotIn(value, str(spinner.call_args_list))
+                for value in (model, base):
+                    self.assertLessEqual(types_showing(app, value), PLAIN | {"text_input"})
+                    self.assertNotIn(value, str(spinner.call_args_list))
+
+    def test_unusable_base_url_is_refused_and_shown_only_in_its_own_field(self):
+        base = f"http://user:PW-IN-URL@127.0.0.1:9/{PAYLOAD}"
+        with patch.dict(os.environ), patch("llm.requests.post") as post:
+            app = click(configure("ollama", Base_URL=base), "🤖 Triage with assistant")
+            widget(app.text_area, "Alert JSON or plain text").set_value("{}")
+            app.run(timeout=30)
+            click(app, "Run paste & inspect")
+        post.assert_not_called()
+        self.assertEqual(shown(app.code).count("OLLAMA_BASE_URL must be a plain http(s) address"), 2)
+        for marker in ("PW-IN-URL", "leak.png"):
+            self.assertEqual(types_showing(app, marker), {"text_input"})
 
     def test_missing_corpus_is_reported_as_plain_text(self):
         with patch.dict(os.environ, {"ALERTMIND_CORPUS": PAYLOAD}):
@@ -298,8 +311,8 @@ class EndpointStateTests(unittest.TestCase):
             self.assertEqual(used, [hosted, "hosted-key", local, "local-key"])
 
     def test_changed_base_url_marks_the_answer_until_it_is_restored(self):
-        first, other = "http://user:PW-IN-URL@127.0.0.1:11434/v1", "http://127.0.0.1:11435/v1"
-        for run, key in ((triage, "triage_result"), (paste, "paste_result")):
+        first, other = "http://127.0.0.1:11434/v1", "http://127.0.0.1:11435/v1"
+        for run in (triage, paste):
             with self.subTest(tab=run.__name__), patch.dict(os.environ):
                 app = run(json.dumps(VALID), app=configure("ollama", Base_URL=first))
                 widget(app.text_area, DRAFT).set_value("EDITED BY ANALYST")
@@ -313,7 +326,6 @@ class EndpointStateTests(unittest.TestCase):
                         blocked = [widget(app.button, "Save one audit record").proto.disabled,
                                    app.get("download_button")[0].proto.disabled]
                         self.assertEqual(blocked, [changed, changed])
-                self.assertNotIn("PW-IN-URL", json.dumps(app.session_state[key]))
 
 
 class ScreenTests(unittest.TestCase):

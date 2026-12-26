@@ -124,9 +124,9 @@ def main():
             print(f"      -> TIMEOUT after {args.timeout}s. The endpoint is not answering.")
             print("         Likely: wrong base URL, or egress blocked by a firewall/proxy/VPN.")
             return 1
-        except requests.exceptions.ConnectionError as e:
-            print(f"      -> CONNECTION ERROR: {str(e)[:160]}")
-            print("         Nothing is listening / DNS or network is blocked.")
+        except Exception as e:
+            print(f"      -> CONNECTION ERROR: {llm.error_names(e)}")
+            print("         Nothing is listening, DNS or network is blocked, or the API key is malformed.")
             return 1
         print()
 

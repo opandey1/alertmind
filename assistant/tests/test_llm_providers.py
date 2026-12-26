@@ -3,8 +3,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import socket
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from pathlib import Path
@@ -15,7 +19,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import llm  # noqa: E402
+import preflight  # noqa: E402
+import runner  # noqa: E402
 from schema import JSON_SCHEMA  # noqa: E402
+
+MARK = "MARK-IN-URL"
+# A Base URL has a scheme, a host, a port and a path. All of these have more, or less.
+UNUSABLE_ROOTS = (
+    f"http://user:{MARK}@127.0.0.1:9/v1", f"http://{MARK}@127.0.0.1:9/v1",
+    f"http://127.0.0.1:9/v1?key={MARK}", f"http://127.0.0.1:9/v1?filter=(demo)&key={MARK}",
+    f"http://127.0.0.1:9/v1#{MARK}", f"http://127.0.0.1:9/v1 {MARK}", f"http://127.0.0.1:9/v1\n{MARK}",
+    f"user:{MARK}@example.invalid/v1", f"//user:{MARK}@example.invalid/v1",
+    f"http:user:{MARK}@example.invalid/v1", f"http:///user:{MARK}@example.invalid/v1",
+    f"ftp://user:{MARK}@example.invalid/v1", f"http://user:{MARK}/@127.0.0.1:9/v1",
+    f"http://user:12/{MARK}@127.0.0.1:9/v1", f"http://user:12?{MARK}@127.0.0.1:9/v1",
+    f"http://127.0.0.1:{MARK}/v1", f"http://[::1/{MARK}", f"http://127.0.0.1\\{MARK}@example.invalid/v1",
+    "", "http://", "http://ex\u00e4mple.invalid/v1", "localhost:11434/v1", "local://mock", "(invalid endpoint)")
 
 
 def completion_response(content: str = "pong") -> Mock:
@@ -223,25 +242,66 @@ class ProviderPayloadTests(unittest.TestCase):
             ):
                 llm._openai("system", "user", "gpt-5.5")
 
-    def test_url_credentials_and_query_reach_no_error_and_no_record(self) -> None:
-        """Batch runs write both into audit logs, which are committed."""
-        base = "http://user:PW-IN-URL@127.0.0.1:9/v1"
+    def test_only_a_plain_base_url_is_called_and_no_other_is_quoted(self) -> None:
         for provider, variable in (("ollama", "OLLAMA_BASE_URL"), ("openai", "OPENAI_BASE_URL")):
-            for configured, error in (
-                    (base, f"cannot use {base}/chat/completions"),
-                    (base, "for http://user:PW-IN-%55RL@127.0.0.1:9/v1"),
-                    (base + "?key=PW-IN-URL", "with url: /v1?key=PW-IN-URL/chat/completions (refused)"),
-                    ("http://user:PW-IN-URL/@127.0.0.1:9/v1", "malformed: {}")):
-                with self.subTest(provider=provider, configured=configured, error=error), \
-                        patch.dict(os.environ, {variable: configured, "OPENAI_API_KEY": "k"}):
-                    raw = llm.provider_request_info(provider, "m")["url"]
-                    with patch.object(llm, "_post", side_effect=OSError(f"{error} {raw}")), \
-                            self.assertRaises(llm.ProviderError) as caught:
+            for root in UNUSABLE_ROOTS:
+                with self.subTest(provider=provider, root=root), \
+                        patch.dict(os.environ, {variable: root, "OPENAI_API_KEY": "k"}), \
+                        patch.object(llm.requests, "post") as post:
+                    with self.assertRaisesRegex(RuntimeError, f"{variable} must be a plain") as caught:
                         llm.call_llm_meta(provider, "system", "user", "m")
-                    self.assertNotIn("PW-IN", str(caught.exception) + str(caught.exception.meta))
-                    with patch.object(llm, "_post", return_value=completion_response()):
-                        _, meta = llm.call_llm_meta(provider, "system", "user", "m")
-                    self.assertNotIn("PW-IN", str(meta))
+                    post.assert_not_called()
+                    self.assertNotIn(MARK, f"{caught.exception} {vars(caught.exception)}")
+                    self.assertNotIn(MARK, llm.display_endpoint(root))
+
+    def test_no_part_of_a_password_is_shown_as_host_or_port(self) -> None:
+        for endpoint in ("http://user:secret", "http://user:12/34@host/v1", "http://user:12?34@host/v1",
+                         "http://user:12#34@host/v1"):
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(llm.display_endpoint(endpoint), "(invalid endpoint)")
+
+    def test_errors_of_the_http_library_are_recorded_by_name_only(self) -> None:
+        """Their texts quote addresses, headers and proxy settings."""
+        library = llm.requests.exceptions
+        keys = {"OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k", "ALERTMIND_LLM_RETRIES": "0"}
+        for error in (library.ConnectionError, library.SSLError, library.ProxyError, library.InvalidURL,
+                      library.InvalidHeader, library.ChunkedEncodingError, ValueError):
+            for provider in ("ollama", "openai", "anthropic"):
+                with self.subTest(error=error.__name__, provider=provider), patch.dict(os.environ, keys), \
+                        patch.object(llm.requests, "post", side_effect=error(f"quotes {MARK}")):
+                    with self.assertRaisesRegex(llm.ProviderError, error.__name__) as caught:
+                        llm.call_llm_meta(provider, "system", "user", "m")
+                    self.assertNotIn(MARK, f"{caught.exception} {caught.exception.meta}")
+
+    def test_a_refused_connection_names_the_address_and_the_cause(self) -> None:
+        with socket.socket() as closed:  # Bound, but not listening.
+            closed.bind(("127.0.0.1", 0))
+            base = f"http://127.0.0.1:{closed.getsockname()[1]}/v1"
+            with patch.dict(os.environ, {"OLLAMA_BASE_URL": base, "ALERTMIND_LLM_RETRIES": "0",
+                                         "no_proxy": "127.0.0.1"}), \
+                    self.assertRaises(llm.ProviderError) as caught:
+                llm.call_llm_meta("ollama", "system", "user", "m")
+        self.assertIn(f"Could not connect to {base}/chat/completions "
+                      "(ConnectionError: ConnectionRefusedError)", str(caught.exception))
+
+    def test_batch_files_hold_no_secret_of_a_failed_call(self) -> None:
+        """The audit log and the outputs of a batch run are committed."""
+        corpus, timing = (str(ROOT.parent / "measurement" / name)
+                          for name in ("alert-corpus.json", "timing-log.csv"))
+        for root, error in ((f"http://127.0.0.1:9/v1?filter=(demo)&key={MARK}", None),
+                            (f"user:{MARK}@example.invalid/v1", None),
+                            ("http://127.0.0.1:9/v1", OSError(f"quotes {MARK}"))):
+            with self.subTest(root=root), tempfile.TemporaryDirectory() as out, \
+                    patch.dict(os.environ, {"OLLAMA_BASE_URL": root}), \
+                    patch.object(llm.requests, "post", side_effect=error), \
+                    patch.object(sys, "argv", ["runner.py", "--provider", "ollama", "--model", "m", "--limit", "1",
+                                               "--corpus", corpus, "--timing-log", timing, "--outdir", out]), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                runner.main()
+                files = [path for path in Path(out).rglob("*") if path.is_file()]
+                written = "".join(path.read_text(encoding="utf-8") for path in files)
+                self.assertIn('"parse_status": "error"', written)
+                self.assertNotIn(MARK, written + printed.getvalue())
 
     def test_an_unusable_api_key_is_not_quoted_in_the_error(self) -> None:
         for provider in ("ollama", "openai", "anthropic"):
@@ -255,12 +315,22 @@ class ProviderPayloadTests(unittest.TestCase):
                     self.assertIn("API key contains a line break", str(caught.exception))
                     self.assertNotIn("KEY-MARKER", str(caught.exception) + str(caught.exception.meta))
 
+    def test_preflight_does_not_print_an_unusable_api_key(self) -> None:
+        with patch.dict(os.environ, {"OLLAMA_API_KEY": "KEY-MARKER\n", "OLLAMA_BASE_URL": "http://127.0.0.1:9/v1"}), \
+                patch.object(sys, "argv", ["preflight.py", "--provider", "ollama", "--model", "m"]), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(preflight.main(), 1)
+        self.assertIn("CONNECTION ERROR", printed.getvalue())
+        self.assertNotIn("KEY-MARKER", printed.getvalue())
+
     def test_an_ordinary_endpoint_is_recorded_exactly(self) -> None:
-        for base in ("http://localhost:11434/v1", "http://[::1]:11434/v1", "http://127.0.0.1:11434/v1"):
+        for base in ("http://localhost:11434/v1", "http://[::1]:11434/v1", "HTTP://my_host/openai/v1"):
             with self.subTest(base=base), patch.dict(os.environ, {"OLLAMA_BASE_URL": base}), \
                     patch.object(llm, "_post", return_value=completion_response()):
                 _, meta = llm.call_llm_meta("ollama", "system", "user", "m")
                 self.assertEqual(meta["request_config"]["endpoint"], base + "/chat/completions")
+                self.assertEqual(llm.display_endpoint(base), base)
+        self.assertEqual(llm.display_endpoint("local://mock"), "local://mock")
 
     def test_http_error_preserves_provider_message(self) -> None:
         response = Mock()

@@ -38,7 +38,7 @@ import math
 import re
 import time
 from contextlib import contextmanager
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import urlparse
 
 from schema import ollama_json_schema
 
@@ -198,25 +198,28 @@ def timeout_override(seconds):
         _TIMEOUT_OVERRIDE = previous
 
 
+# scheme://host[:port][/path], perhaps with a user name and password before the host and a
+# query or fragment at the end. No "@" may follow later: what precedes it can be a password.
+_ENDPOINT = re.compile(
+    r"(https?://)(?:[^/?#]*@)?"
+    r"((?:[\w.-]+|\[[\da-f:.]+\])(?::\d{1,5})?(?:/[\w.~!$&'()*+,;=:%/-]*)?)"
+    r"(?:[?#][^@]*)?", re.ASCII | re.IGNORECASE)
+
+
 def display_endpoint(endpoint: str) -> str:
-    """Remove URL credentials before displaying or recording an endpoint."""
-    try:
-        p = urlsplit(endpoint)
-        host = p.hostname or ""
-        if ":" in host:  # An IPv6 address needs its brackets.
-            host = f"[{host}]"
-        if p.port:
-            host = f"{host}:{p.port}"
-        return urlunsplit((p.scheme, host, p.path, "", ""))
-    except Exception:
-        return "(invalid endpoint)"
+    """The parts of an endpoint that may be shown and recorded: scheme, host, port and path."""
+    if endpoint == "local://mock":
+        return endpoint
+    match = _ENDPOINT.fullmatch(endpoint)
+    return match[1] + match[2] if match else "(invalid endpoint)"
 
 
-def _without_url_secrets(text: str, url: str) -> str:
-    """Errors reach audit logs and proofs. Quote the URL in them as display_endpoint does."""
-    text = text.replace(url, display_endpoint(url))
-    # The HTTP library also quotes re-encoded URLs, and the path and query alone.
-    return re.sub(r"(?<=://)[^/\s@]*@|\?[^\s'\")]+", "", text)
+def error_names(exc) -> str:
+    """Name an error of the HTTP library and its cause. Their texts can quote credentials."""
+    cause = exc
+    for _ in range(10):
+        cause = cause.__cause__ or cause.__context__ or cause
+    return ": ".join(dict.fromkeys((type(exc).__name__, type(cause).__name__)))
 
 
 def _server_error(response) -> str:
@@ -259,7 +262,9 @@ def _post(url, headers, payload):
         except requests.exceptions.ConnectionError as e:
             if attempt < retries:
                 time.sleep(delay); delay *= 2; continue
-            raise RuntimeError(f"Could not connect to {url} ({e}). Is the server running?")
+            raise RuntimeError(f"Could not connect to {url} ({error_names(e)}). Is the server running?")
+        except Exception as e:
+            raise RuntimeError(f"The request to {url} failed ({error_names(e)}).")
         if r.status_code in _RETRYABLE and attempt < retries:
             time.sleep(delay); delay *= 2; continue
         if not r.ok:
@@ -339,12 +344,18 @@ def _anthropic(system: str, user: str, model: str) -> tuple[str, dict]:
 
 
 def _api_root(base: str, variable: str) -> str:
-    """Validate that a configured base URL stops at the API root."""
+    """Accept only a plain API root, so that no address with a password or key is ever called."""
     root = base.rstrip("/")
+    match = _ENDPOINT.fullmatch(root)
+    if not match or match[1] + match[2] != root:
+        raise RuntimeError(
+            f"{variable} must be a plain http(s) address such as http://localhost:11434/v1, "
+            "without user name, password, query or fragment. Its value is not repeated here."
+        )
     if root.endswith(("/chat/completions", "/responses")):
         raise RuntimeError(
             f"{variable} must stop at the API root (normally .../v1), not at "
-            f"an endpoint. Current value: {display_endpoint(root)}"
+            f"an endpoint. Current value: {root}"
         )
     return root
 
@@ -516,7 +527,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
     request_config = {
         "provider": "openai",
         "model_requested": model,
-        "endpoint": display_endpoint(info["url"]),
+        "endpoint": info["url"],
         "official_openai": info["official_openai"],
         "reasoning_model": reasoning_model,
         "token_parameter": info["token_parameter"],
@@ -539,8 +550,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
             payload,
         )
     except Exception as exc:  # timeout / connection / HTTP error
-        raise ProviderError(_without_url_secrets(str(exc), info["url"]),
-                            meta={"request_config": request_config}) from exc
+        raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
 
     # Extract metadata BEFORE validating content, so an empty-content failure
     # still reports usage/reasoning_tokens/finish_reason.
@@ -602,7 +612,7 @@ def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
     request_config = {
         "provider": "ollama",
         "model_requested": model,
-        "endpoint": display_endpoint(info["url"]),
+        "endpoint": info["url"],
         "token_parameter": info["token_parameter"],
         "token_budget": max_tokens,
         "temperature": temperature,
@@ -630,8 +640,7 @@ def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
             payload,
         )
     except Exception as exc:
-        raise ProviderError(_without_url_secrets(str(exc), info["url"]),
-                            meta={"request_config": request_config}) from exc
+        raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
 
     meta = _completion_meta(response)
     meta["request_config"] = request_config

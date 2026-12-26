@@ -101,19 +101,20 @@ class PastePipelineTests(unittest.TestCase):
                                  llm.provider_request_info("ollama", "m")["base"])
                 self.assertEqual(pc.requires_egress_consent("ollama"), consent)
 
-    def test_url_credentials_and_query_stay_out_of_every_record(self):
-        for base, error in (
-                ("http://user:SECRET-PW@127.0.0.1:9/v1?key=SECRET-KEY",
-                 "for http://user:SECRET%2DPW@127.0.0.1:9/v1 (with url: /v1?key=SECRET-KEY/chat)"),
-                ("http://user:SECRET-PW@127.0.0.1:9/v1/chat/completions", "llm.py refuses this root"),
-                ("http://user:SECRET/PW@127.0.0.1:9/v1", "not a valid URL")):
-            with self.subTest(base=base), patch.dict(os.environ, {"OLLAMA_BASE_URL": base}), \
-                    patch("llm.requests.post", side_effect=OSError(f"cannot use {base}/chat/completions {error}")):
-                result = pc.run_paste_pipeline("{}", provider="ollama", model="m", consent=True)
-                self.assertRegex(result["schema_errors"][0], "http://127.0.0.1:9/v1|invalid endpoint")
-                for record in (result["schema_errors"], pc.build_proof_markdown(result),
-                               build_adhoc_audit_record(result)):
-                    self.assertNotIn("SECRET", json.dumps(record))
+    def test_a_failed_call_leaves_no_secret_in_result_proof_or_audit(self):
+        mark = "MARK-IN-URL"
+        for base, error in ((f"http://127.0.0.1:9/v1?filter=(demo)&key={mark}", None),
+                            (f"user:{mark}@example.invalid/v1", None),
+                            (f"http://user:{mark}@127.0.0.1:9/v1", None),
+                            ("http://127.0.0.1:9/v1", OSError(f"quotes {mark}"))):
+            for provider in ("ollama", "openai"):
+                with self.subTest(base=base, provider=provider), \
+                        patch.dict(os.environ, {f"{provider.upper()}_BASE_URL": base, "OPENAI_API_KEY": "k"}), \
+                        patch("llm.requests.post", side_effect=error):
+                    result = pc.run_paste_pipeline("{}", provider=provider, model="m", consent=True)
+                    self.assertEqual(result["call_status"], "error")
+                    for record in (result, pc.build_proof_markdown(result), build_adhoc_audit_record(result)):
+                        self.assertNotIn(mark, json.dumps(record))
 
 
 IMAGE = "![é](http://127.0.0.1:9/leak.png)"
