@@ -15,15 +15,13 @@ Guarantees:
 This module has no Streamlit dependency, so the whole pipeline is unit-testable.
 """
 import datetime as _dt
-import html
 import json
-import os
 import re
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import injection
 from audit import short_sha
-from llm import call_llm_meta, parse_response
+from llm import base_url, call_llm_meta, display_endpoint, parse_response
 from prompts import build_user_prompt, get_system_prompt
 from redact import redact_alert_with_trace
 from schema import validate_output
@@ -38,26 +36,7 @@ HOSTED_PROVIDERS = {"openai", "anthropic"}  # compatibility; use requires_egress
 
 def provider_endpoint(provider: str) -> str:
     """Return the effective provider endpoint used for egress classification."""
-    defaults = {
-        "mock": "local://mock",
-        "ollama": "http://localhost:11434/v1",
-        "openai": "https://api.openai.com/v1",
-        "anthropic": "https://api.anthropic.com/v1",
-    }
-    env_name = {"ollama": "OLLAMA_BASE_URL", "openai": "OPENAI_BASE_URL"}.get(provider)
-    return os.environ.get(env_name, defaults.get(provider, "")) if env_name else defaults.get(provider, "")
-
-
-def display_endpoint(endpoint: str) -> str:
-    """Remove URL credentials before displaying or recording an endpoint."""
-    try:
-        p = urlsplit(endpoint)
-        host = p.hostname or ""
-        if p.port:
-            host = f"{host}:{p.port}"
-        return urlunsplit((p.scheme, host, p.path, "", ""))
-    except Exception:
-        return "(invalid endpoint)"
+    return base_url(provider)
 
 
 def _is_loopback_endpoint(endpoint: str) -> bool:
@@ -216,12 +195,6 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
     return result
 
 
-def _md_cell(value) -> str:
-    """Render untrusted text safely inside a Markdown table cell."""
-    return html.escape(str(value if value is not None else ""), quote=True).replace(
-        "|", "&#124;").replace("\r", " ").replace("\n", " ")
-
-
 def _fenced(text: str, language: str = "text") -> str:
     """Choose a fence longer than any attacker/model-supplied backtick run."""
     runs = [len(m.group(0)) for m in re.finditer(r"`+", text)]
@@ -229,43 +202,32 @@ def _fenced(text: str, language: str = "text") -> str:
     return f"{fence}{language}\n{text}\n{fence}"
 
 
+def _fenced_json(value) -> str:
+    return _fenced(json.dumps(value, indent=2, ensure_ascii=False), "json")
+
+
 def build_proof_markdown(result: dict) -> str:
-    """Sanitized proof — raw values are structurally unavailable in `result`."""
-    cfg = result.get("config", {})
+    """Sanitized proof — raw values are structurally unavailable in `result`.
+
+    Everything variable stands in a fenced block. A Markdown viewer would otherwise load an
+    image named in an alert, a model name or a provider error. Escaping the text is not
+    enough: viewers disagree about where an escaped table cell ends.
+    """
+    about = ("result_id", "created_at", "input_hash", "parse_mode", "config",
+             "boundary_status", "call_status")
     L = []
-    L.append(f"# AlertMind — Paste & inspect proof\n")
-    L.append(f"- result_id: `{result.get('result_id')}`")
-    L.append(f"- created_at: {result.get('created_at')}")
-    L.append(f"- input_hash: `{result.get('input_hash')}`  ·  parse_mode: {result.get('parse_mode')}")
-    L.append(f"- provider/model: {cfg.get('provider')} / {cfg.get('model_requested')}")
-    L.append(f"- view: {cfg.get('view')}  ·  prompt: {cfg.get('prompt_name')} (`{cfg.get('system_prompt_hash')}`)")
-    L.append(f"- boundary_status: **{result.get('boundary_status')}**  ·  call_status: **{result.get('call_status')}**\n")
-    L.append("> Exploratory reference-label comparison — excluded from the frozen 20-alert evaluation.\n")
+    L.append("# AlertMind — Paste & inspect proof\n")
+    L.append(_fenced_json({key: result.get(key) for key in about}))
+    L.append("\n> Exploratory reference-label comparison — excluded from the frozen 20-alert evaluation.\n")
 
     L.append("## Redaction trace (masked)\n")
     tr = result.get("redaction_trace", [])
-    if tr:
-        L.append("| field | rule | source | masked | len | keyed fingerprint | removed |")
-        L.append("|---|---|---|---|---|---|---|")
-        for r in tr:
-            fingerprint = r.get("value_hash") or "disabled"
-            L.append(f"| {_md_cell(r['field_path'])} | {_md_cell(r['rule'])} | "
-                     f"{_md_cell(r['source'])} | {_md_cell(r['masked_value'])} | "
-                     f"{r['value_length']} | {_md_cell(fingerprint)} | {r['removed']} |")
-    else:
-        L.append("_No secrets detected in this input._")
+    L.append(_fenced_json(tr) if tr else "_No secrets detected in this input._")
     L.append("")
 
     L.append("## Injection markers (visibility only)\n")
     hits = result.get("injection_hits", [])
-    if hits:
-        L.append("| field | rule | snippet |")
-        L.append("|---|---|---|")
-        for h in hits:
-            L.append(f"| {_md_cell(h['field_path'])} | {_md_cell(h['rule'])} | "
-                     f"{_md_cell(h['snippet'])} |")
-    else:
-        L.append("_No injection markers detected._")
+    L.append(_fenced_json(hits) if hits else "_No injection markers detected._")
     L.append("")
 
     L.append("## Exact redacted user message (sent as the user argument)\n")
@@ -277,10 +239,12 @@ def build_proof_markdown(result: dict) -> str:
     if "_raw" in safe_output:
         safe_output.pop("_raw")
         safe_output["_raw_response_omitted"] = True
-    L.append(_fenced(json.dumps(safe_output, indent=2, ensure_ascii=False), "json"))
+    L.append(_fenced_json(safe_output))
     errs = result.get("schema_errors", [])
     schema_valid = result.get("schema_valid")
     schema_label = "not_evaluated" if schema_valid is None else str(schema_valid)
-    L.append(f"\nschema_valid: **{schema_label}**" + (f" — {_md_cell(errs)}" if errs else ""))
+    L.append(f"\nschema_valid: **{schema_label}**")
+    if errs:
+        L.append("\n" + _fenced_json(errs))
     L.append("\n*Draft output — mandatory analyst review. The assistant has no tools and takes no action.*")
     return "\n".join(L)

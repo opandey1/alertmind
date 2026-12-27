@@ -123,7 +123,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 |---|---|---|
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI or third-party OpenAI-compatible API root |
 | `OPENAI_API_KEY` | — | OpenAI or compatible hosted-endpoint key |
-| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root; falls back to legacy `OPENAI_BASE_URL` configs |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root. Without it, batch runs and `preflight.py` use `OPENAI_BASE_URL` if that is set, because older configurations did. The app does not. |
 | `OLLAMA_API_KEY` | `ollama` | Optional; local Ollama ignores it |
 | `ANTHROPIC_API_KEY` | — | Anthropic |
 | `ALERTMIND_LLM_TIMEOUT` | `300` | Per-call timeout (s) |
@@ -132,7 +132,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 | `ALERTMIND_OPENAI_REASONING_EFFORT` | *(unset)* | GPT-5/o-series reasoning effort. Unset = the model's vendor default applies (gpt-5.5: **medium**; supports `none|low|medium|high|xhigh`). Setting it changes the inference configuration and must be disclosed in any comparison. Reasoning tokens consume `ALERTMIND_MAX_TOKENS`. |
 | `ALERTMIND_CORPUS` / `ALERTMIND_TIMING` | relative paths | Streamlit input paths |
 
-**Precedence:** Streamlit sidebar input > shell env var > `.env` file. `.env` is gitignored.
+**Precedence:** Streamlit sidebar input > shell env var > `.env` file. A cleared sidebar field goes back to the next one. An API key is only used for its own address: scheme, host and port. `.env` is gitignored.
 
 ### 5.3 Provider endpoints
 
@@ -297,6 +297,44 @@ MTTD: median **2.32 s** (20 unique alerts) — a property of the detection rules
 
 ## 7. Changelog
 
+### UI defect fixes — 25 December 2026
+
+A review of the running app on 24 December found nine defects. They do not change a recorded result: the benchmark and the timing study did not use this UI.
+
+| # | Defect | Fix |
+|---|---|---|
+| 1 | Model, provider and alert text was rendered as Markdown. An image in a model answer made the analyst's browser fetch its address, without a click. | `ui_helpers.py` shows this text only with `st.text` and `st.code`. |
+| 2 | Paste & inspect did not show `caveats`, where the prompt tells the model to report injection attempts. | Both tabs show the caveats, the settings used and the schema check. |
+| 3 | An answer that failed the schema check looked like a normal draft. | The tab reports the failure and its reason, and shows no draft. |
+| 4 | Editing the Triage draft erased the whole answer. | The answer stays until another alert is chosen. Changed settings mark it as outdated. |
+| 5 | Injection markers were easy to miss. | A banner, and a count on the tab. |
+| 6 | Long queries were cut off. | They wrap. |
+| 7 | The disposition was the smallest result and a raw code. Severity, host and time were hidden in the JSON. | The disposition comes first, in words. A header shows severity, host and time. The severity bands are those of the Wazuh 4.14 Dashboard. |
+| 8 | The evaluator counted the six benign alerts in its technique score: 11/20 where `report.md` says 11/14. | Attack and benign alerts are scored separately. |
+| 9 | The default Ollama model was not the documented tag, and the look followed the computer's theme. | Default `llama3.1:8b`, a fixed theme, no Deploy button. |
+
+Added on the owner's decision: the app accepts connections only from this computer, and Streamlit's usage statistics are off. By default, other devices on the network could open the app, although it has no login.
+
+The independent review on 26 December found three more defects (10 to 12). Four others turned up while they were being fixed.
+
+| # | Defect | Fix |
+|---|---|---|
+| 10 | The model name and the endpoint were still rendered as Markdown: in the progress message, in the notice about an external endpoint and in the loopback line. | Fixed labels. The values are shown with `st.text`. |
+| 11 | The proof is a Markdown file. An image in an alert, a model name or a provider error stayed active in it. | All variable text of the proof stands in fenced blocks. Escaping it is not enough: viewers disagree about where an escaped table cell ends. |
+| 12 | After a change of the Base URL alone, the old answer was not marked as outdated. | The endpoint is one of the compared settings. "Settings used" shows it. |
+| 13 | Every second edit of the Base URL or the API key was dropped. | Both fields have a fixed key. |
+| 14 | A password or key inside the Base URL reached error messages, the proof and the audit logs. | `llm.py` calls only a plain address: scheme, host, port and path. Any other Base URL is refused before the call and not repeated. Errors of the HTTP library are recorded by name only. |
+| 15 | An API key with a line break was quoted in full in the error message, and so in the proof and the audit logs. | `llm.py` refuses such a key before the call and does not quote it. `preflight.py` prints only the name of the error. |
+| 16 | With `OPENAI_BASE_URL` set and `OLLAMA_BASE_URL` unset, the consent check looked at another address than the one that is called. The app itself was not affected. | Both use the same order. |
+| 17 | Clearing the Base URL or the API key in the sidebar kept the typed value in use. | A cleared field goes back to the value from the shell or `.env`, else to the default. "Key source" now also says "typed here" after a change of the provider. |
+| 18 | An API key could be sent to another service: the key from `.env` to a newly typed Base URL, or the wrong one of two keys after one field was cleared. A key typed in one browser tab was also used by another tab. | A key belongs to the scheme, host and port it was given for. It is looked up by the address that is called. Typed settings belong to one browser session, and the app no longer changes the environment of the whole program. |
+
+A second review found defect 17, and two addresses that got through the first fix of 14. That fix removed secrets from the texts with patterns. Now such an address is refused instead of cleaned. A third review found defect 18, which the fix of 17 had made worse. The fix of 18 then let the app use `OPENAI_BASE_URL` for Ollama, which only batch runs did before. A fourth review found that. In the app each provider has only its own address again, and no Ollama key goes to an address that only `OPENAI_BASE_URL` names.
+
+The committed runs contain no such password or key.
+
+Tests: `tests/test_app_ui.py`, `tests/test_paste_pipeline.py`, `tests/test_llm_providers.py`. Screenshots with the mock provider: [triage](../evidence/ui/assistant-ui-triage-2026-12-25.png), [paste](../evidence/ui/assistant-ui-paste-2026-12-25.png), [evaluator](../evidence/ui/assistant-ui-evaluator-2026-12-25.png). The week-3 screenshots stay as they were.
+
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)
 
 A local, single-user Streamlit tab that runs synthetic or approved telemetry through the same redaction/view/prompt/model/schema pipeline as batch triage. Scope and honesty constraints:
@@ -377,6 +415,7 @@ The review judged the architecture distinction-level and faulted **measurement v
 - **Self-generation bias** — the analyst built the attacks and knows the answers; the unassisted 20/20 accuracy ceiling is optimistic.
 - **Small-model reliability** — an earlier llama3.1 run and retained Qwen pilots exposed malformed/truncated-output risk; the accepted operational and strict pairs are 40/40 valid for all three models, with Qwen using structured output plus the unchanged runtime validator.
 - **Redaction is risk-reduction, not a guarantee** (§3.1).
+- **Egress consent covers the configured address only.** The alert text can still leave without consent in two cases: a local server answers with a redirect, or a proxy is set in the environment without an exception for localhost (`NO_PROXY`). Only synthetic or approved telemetry may be pasted today. This has to be closed before live alerts are connected.
 - **Small n (20), single environment, one accepted pair per comparison model** — results are directional, not statistically powered. Three models were measured: `llama3.1:8b` (local, `temperature=0`; historical pair byte-identical), `qwen3:8b` (local, explicit sampling config and seed, but candidate/final outputs differed), and `gpt-5.5-2026-04-23` (hosted, pinned snapshot, stochastic vendor-default reasoning effort).
 - **Learning effect** — the assisted pass is a second exposure to the same corpus; a washout and randomised order mitigate but do **not** eliminate it (no counterbalanced crossover was run). The bias runs toward an apparent speed-up.
 

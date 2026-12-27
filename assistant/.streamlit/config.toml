@@ -1,0 +1,30 @@
+# Colours of the architecture diagrams, so the app and the report look alike.
+[theme]
+base = "dark"
+primaryColor = "#0284c7"
+backgroundColor = "#0b1220"
+secondaryBackgroundColor = "#18223b"
+textColor = "#f1f5f9"
+borderColor = "#33415c"
+linkColor = "#38bdf8"
+codeTextColor = "#93dcfd"
+codeBackgroundColor = "#131c31"
+redTextColor = "#f87171"
+orangeTextColor = "#f59e0b"
+greenTextColor = "#4ade80"
+blueTextColor = "#7dd3fc"
+blueBackgroundColor = "#14243c"
+yellowTextColor = "#f3d19b"
+yellowBackgroundColor = "#29241d"
+
+[client]
+# Hides the Deploy button. This is a local, single-user tool.
+toolbarMode = "minimal"
+
+[server]
+# Only this computer can open the app. It has no login.
+address = "localhost"
+
+[browser]
+# Send no usage statistics to Streamlit.
+gatherUsageStats = false

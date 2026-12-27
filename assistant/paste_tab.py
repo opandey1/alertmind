@@ -11,7 +11,7 @@ import streamlit as st
 import paste_core as pc
 from audit import ADHOC_LOG, append_jsonl_once, build_adhoc_audit_record
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT
-from ui_helpers import disposition_color
+from ui_helpers import show_answer, without_broken_unicode
 
 
 def _discard_result_state(*, clear_reference=False, reset_consent=True):
@@ -33,6 +33,7 @@ def _config_changed(result, provider, model, view, prompt_name, raw_text) -> boo
     c = result.get("config", {})
     return (c.get("provider") != provider or c.get("model_requested") != model
             or c.get("view") != view or c.get("prompt_name") != prompt_name
+            or c.get("endpoint") != pc.display_endpoint(pc.provider_endpoint(provider))
             or result.get("input_hash") != pc.input_fingerprint(raw_text))
 
 
@@ -65,16 +66,16 @@ def render(*, provider, model, view, prompt_name):
         if st.session_state.get("paste_consent_context") != context:
             st.session_state["paste_consent"] = False
             st.session_state["paste_consent_context"] = context
-        st.markdown(f"**External endpoint selected:** `{provider}` · model `{model}` · "
-                    f"endpoint `{pc.display_endpoint(endpoint)}`")
+        st.markdown("**External endpoint selected:**")
+        st.text(f"{provider} · model {model} · {pc.display_endpoint(endpoint)}")
         consent = st.checkbox(
             "I confirm this alert is synthetic or approved for processing by the "
             "selected external provider.", key="paste_consent")
     elif provider == "mock":
         st.caption("Mock provider — simulation only, not model-safety evidence.")
     else:
-        st.caption(f"Loopback model endpoint: `{pc.display_endpoint(endpoint)}` — "
-                   "real local inference, with no external data egress.")
+        st.caption("Loopback model endpoint — real local inference, with no external data egress.")
+        st.text(pc.display_endpoint(endpoint))
 
     if st.button("Run paste & inspect", key="paste_run", type="primary"):
         # The consent widget has already been instantiated during this rerun, so
@@ -85,7 +86,7 @@ def render(*, provider, model, view, prompt_name):
                 raw_input, provider=provider,
                 model=model, view=view, prompt_name=prompt_name, consent=consent)
             result["reference_label"] = ref.strip()
-            st.session_state["paste_result"] = result
+            st.session_state["paste_result"] = without_broken_unicode(result)
         except pc.PasteInputError as e:
             st.error(str(e))
 
@@ -100,37 +101,24 @@ def render(*, provider, model, view, prompt_name):
                    "proof download and audit save are disabled while stale.")
 
     status = result["call_status"]
+    hits = result.get("injection_hits", [])
     if result["boundary_status"] == "blocked":
         st.error("Request BLOCKED: a literal <ALERT_DATA> delimiter was found in "
                  "model-bound data. No model call was made.")
     elif status == "blocked_consent":
         st.warning("Hosted call blocked — data-egress consent not given.")
-    elif status == "error":
-        st.error(f"Provider/parse error: {result['schema_errors']}")
+    if hits:
+        st.warning(f"Injection markers found: {len(hits)}. This alert contains text that looks "
+                   "like instructions to the assistant. Check the Injection markers tab "
+                   "before you use the draft.")
 
-    st.markdown("**⚠️ DRAFT — mandatory analyst review. The assistant has no "
-                "tools and takes no action.**")
-
-    tabs = st.tabs(["Triage draft", "Redaction trace", "Injection markers",
+    tabs = st.tabs(["Triage draft", "Redaction trace", f"Injection markers ({len(hits)})",
                     "Model-bound message", "Proof / audit"])
 
     with tabs[0]:
-        out = result.get("parsed_output", {})
-        if out:
-            disp = out.get("disposition_suggestion", "?")
-            a, b, c = st.columns(3)
-            a.markdown(f"**Technique**  \n{out.get('attack_technique_id', '—')}")
-            b.markdown(f"**Disposition**  \n:{disposition_color(disp)}[{disp}]")
-            c.markdown(f"**Confidence**  \n{out.get('confidence', '—')}")
-            st.markdown("**Summary**")
-            for line in (out.get("summary") or []):
-                st.text(f"• {line}")
-            st.markdown("**Investigation queries**")
-            for q in (out.get("investigation_queries") or []):
-                st.code(q, language="text")
-            st.text_area("Draft user message (editable)",
-                         value=out.get("draft_user_message", ""),
-                         key=f"paste_draft_{result['result_id']}")
+        if status in ("ok", "error"):
+            show_answer(result["parsed_output"], result["schema_valid"], result["schema_errors"],
+                        result["config"], f"paste_draft_{result['result_id']}")
             if result.get("reference_label"):
                 st.caption("Reference label (exploratory, non-benchmark):")
                 st.code(result["reference_label"], language="text")
@@ -144,7 +132,6 @@ def render(*, provider, model, view, prompt_name):
             st.dataframe(tr, width="stretch")
 
     with tabs[2]:
-        hits = result.get("injection_hits", [])
         st.caption("Visibility only — not the injection defence.")
         if hits:
             st.dataframe(hits, width="stretch")
@@ -154,7 +141,7 @@ def render(*, provider, model, view, prompt_name):
     with tabs[3]:
         st.caption("The exact redacted user message. The provider also receives "
                    "the system message and request configuration.")
-        st.code(result.get("redacted_user_message", ""), language="text")
+        st.code(result.get("redacted_user_message", ""), language="text", wrap_lines=True)
 
     with tabs[4]:
         st.download_button("Download current proof (sanitized)",

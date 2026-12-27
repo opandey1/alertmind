@@ -32,6 +32,7 @@ Env knobs:
                           and may reduce quality on multi-step triage. Reasoning
                           tokens consume ALERTMIND_MAX_TOKENS.
 """
+import contextvars
 import os
 import json
 import math
@@ -198,6 +199,76 @@ def timeout_override(seconds):
         _TIMEOUT_OVERRIDE = previous
 
 
+# scheme://host[:port][/path], perhaps with a user name and password before the host and a
+# query or fragment at the end. No "@" may follow later: what precedes it can be a password.
+_ENDPOINT = re.compile(
+    r"(https?)://(?:[^/?#]*@)?"
+    r"(([\w.-]+|\[[\da-f:.]+\])(?::(\d{1,5}))?(?:/[\w.~!$&'()*+,;=:%/-]*)?)"
+    r"(?:[?#][^@]*)?", re.ASCII | re.IGNORECASE)
+
+# The connection settings of the app's sidebar, for one browser session: {provider: Base URL} and
+# {(provider, origin): typed API key}. Batch runs and preflight.py use only the environment.
+TYPED = contextvars.ContextVar("typed connection settings", default={})
+
+
+def display_endpoint(endpoint: str) -> str:
+    """The parts of an endpoint that may be shown and recorded: scheme, host, port and path."""
+    if endpoint == "local://mock":
+        return endpoint
+    match = _ENDPOINT.fullmatch(endpoint)
+    return f"{match[1]}://{match[2]}" if match else "(invalid endpoint)"
+
+
+def origin(url: str):
+    """Scheme, host and port of a plain address, or None if it has any other part."""
+    match = _ENDPOINT.fullmatch(url)
+    if not match or f"{match[1]}://{match[2]}" != url:
+        return None
+    scheme = match[1].lower()
+    port = int(match[4] or 0) or {"http": 80, "https": 443}[scheme]  # The HTTP library reads :0 like this.
+    return f"{scheme}://{match[3].lower()}:{port}"
+
+
+def environment_url(provider: str) -> str:
+    """The provider's own Base URL from the shell or .env, else its default."""
+    own = os.environ.get(f"{provider.upper()}_BASE_URL", "") if provider in ("openai", "ollama") else ""
+    return own.strip() or {
+        "mock": "local://mock",
+        "openai": "https://api.openai.com/v1",
+        "ollama": "http://localhost:11434/v1",
+        "anthropic": "https://api.anthropic.com/v1",
+    }.get(provider, "")
+
+
+def base_url(provider: str) -> str:
+    """The Base URL in use. The app always sets one, the others use the environment."""
+    url = TYPED.get().get(provider)
+    if not url and provider == "ollama" and "OLLAMA_BASE_URL" not in os.environ:
+        # Older .env files name the Ollama server here. Only batch runs and preflight.py still
+        # accept that, and only as an address: an Ollama key does not belong to it.
+        url = os.environ.get("OPENAI_BASE_URL", "").strip()
+    return url or environment_url(provider)
+
+
+def api_key(provider: str, url: str):
+    """The API key for this address, or None. No key goes to another origin than its own."""
+    here = origin(url)
+    if here is None:
+        return None
+    typed = TYPED.get().get((provider, here))
+    if not typed and here == origin(environment_url(provider)):
+        return os.environ.get(f"{provider.upper()}_API_KEY")
+    return typed
+
+
+def error_names(exc) -> str:
+    """Name an error of the HTTP library and its cause. Their texts can quote credentials."""
+    cause = exc
+    for _ in range(10):
+        cause = cause.__cause__ or cause.__context__ or cause
+    return ": ".join(dict.fromkeys((type(exc).__name__, type(cause).__name__)))
+
+
 def _server_error(response) -> str:
     """Return useful provider error text without exposing request headers."""
     try:
@@ -221,6 +292,9 @@ def _server_error(response) -> str:
 
 def _post(url, headers, payload):
     """POST with retry/backoff and actionable errors. Returns the response object."""
+    if any(re.search(r"^\s|[\r\n]", value) for value in headers.values()):
+        # The HTTP library's own error quotes the whole key, and errors reach audit logs.
+        raise RuntimeError("The API key contains a line break or starts with a space. Set it again.")
     delay = 1.0
     retries = _retries()
     timeout = _timeout_seconds()
@@ -235,7 +309,9 @@ def _post(url, headers, payload):
         except requests.exceptions.ConnectionError as e:
             if attempt < retries:
                 time.sleep(delay); delay *= 2; continue
-            raise RuntimeError(f"Could not connect to {url} ({e}). Is the server running?")
+            raise RuntimeError(f"Could not connect to {url} ({error_names(e)}). Is the server running?")
+        except Exception as e:
+            raise RuntimeError(f"The request to {url} failed ({error_names(e)}).")
         if r.status_code in _RETRYABLE and attempt < retries:
             time.sleep(delay); delay *= 2; continue
         if not r.ok:
@@ -286,18 +362,19 @@ def _mock(system: str, user: str, model: str) -> tuple[str, dict]:
 
 
 def _anthropic(system: str, user: str, model: str) -> tuple[str, dict]:
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    url = "https://api.anthropic.com/v1/messages"
+    key = api_key("anthropic", url)
     if not key:
         raise RuntimeError("ANTHROPIC_API_KEY not set")
     max_tokens = _max_tokens()
     payload = {"model": model, "max_tokens": max_tokens, "temperature": 0, "system": system,
                "messages": [{"role": "user", "content": user}]}
     request_config = {"provider": "anthropic", "model_requested": model,
-                      "endpoint": "https://api.anthropic.com/v1/messages",
+                      "endpoint": url,
                       "token_parameter": "max_tokens", "token_budget": max_tokens,
                       "temperature": 0}
     try:
-        r = _post("https://api.anthropic.com/v1/messages",
+        r = _post(url,
                   {"x-api-key": key, "anthropic-version": "2023-06-01",
                    "content-type": "application/json"},
                   payload)
@@ -315,8 +392,13 @@ def _anthropic(system: str, user: str, model: str) -> tuple[str, dict]:
 
 
 def _api_root(base: str, variable: str) -> str:
-    """Validate that a configured base URL stops at the API root."""
+    """Accept only a plain API root, so that no address with a password or key is ever called."""
     root = base.rstrip("/")
+    if origin(root) is None:
+        raise RuntimeError(
+            f"{variable} must be a plain http(s) address such as http://localhost:11434/v1, "
+            "without user name, password, query or fragment. Its value is not repeated here."
+        )
     if root.endswith(("/chat/completions", "/responses")):
         raise RuntimeError(
             f"{variable} must stop at the API root (normally .../v1), not at "
@@ -419,10 +501,7 @@ def _anthropic_meta(body: dict) -> dict:
 def provider_request_info(provider: str, model: str) -> dict:
     """Resolve the endpoint and request family used by a provider."""
     if provider == "openai":
-        base = _api_root(
-            os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-            "OPENAI_BASE_URL",
-        )
+        base = _api_root(base_url(provider), "OPENAI_BASE_URL")
         official = _is_official_openai(base)
         return {
             "url": base + "/chat/completions",
@@ -434,16 +513,7 @@ def provider_request_info(provider: str, model: str) -> dict:
             "model": model,
         }
     if provider == "ollama":
-        # OPENAI_BASE_URL remains a compatibility fallback for older .env files.
-        base = _api_root(
-            os.environ.get(
-                "OLLAMA_BASE_URL",
-                os.environ.get(
-                    "OPENAI_BASE_URL", "http://localhost:11434/v1"
-                ),
-            ),
-            "OLLAMA_BASE_URL",
-        )
+        base = _api_root(base_url(provider), "OLLAMA_BASE_URL")
         return {
             "url": base + "/chat/completions",
             "base": base,
@@ -456,9 +526,10 @@ def provider_request_info(provider: str, model: str) -> dict:
 
 def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
     info = provider_request_info("openai", model)
-    key = os.environ.get("OPENAI_API_KEY")
+    key = api_key("openai", info["url"])
     if not key:
-        raise RuntimeError("OPENAI_API_KEY not set")
+        raise RuntimeError(f"OPENAI_API_KEY is not set for {origin(info['url'])}. "
+                           "A key is only sent to the address it was given for.")
 
     max_tokens = _max_tokens()
     reasoning_effort = os.environ.get(
@@ -530,7 +601,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
 
 def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
     info = provider_request_info("ollama", model)
-    key = os.environ.get("OLLAMA_API_KEY", "ollama")  # Ollama ignores it.
+    key = api_key("ollama", info["url"]) or "ollama"  # Ollama ignores it.
     # Keep the historical local default at temperature=0 unless a run opts in
     # to another disclosed configuration (for example Qwen3 thinking at 0.6).
     max_tokens = _max_tokens()

@@ -17,13 +17,14 @@ a persistent DRAFT / no-action / no-secrets banner and the output schema status.
 import csv
 import json
 import os
+from uuid import uuid4
 
 import streamlit as st
 
 from redact import redact_alert
 from views import apply_view
 from prompts import get_system_prompt, build_user_prompt
-from llm import call_llm, parse_response
+from llm import TYPED, api_key, base_url, call_llm, display_endpoint, environment_url, origin, parse_response
 from schema import validate_output
 from scoring import score_alert, aggregate
 
@@ -31,6 +32,9 @@ CORPUS = os.environ.get("ALERTMIND_CORPUS", "../measurement/alert-corpus.json")
 TIMING = os.environ.get("ALERTMIND_TIMING", "../measurement/timing-log.csv")
 
 st.set_page_config(page_title="AlertMind — SOC Assistant", page_icon="🛡️", layout="wide")
+# Streamlit always writes a primary button's label in white. On the theme's primary
+# colour, chosen for the selected tab, that is 4.1:1. This shade gives 5.9:1.
+st.html("<style>button[kind='primary'] {background-color: #0369a1; border-color: #0369a1}</style>")
 
 
 @st.cache_data
@@ -49,7 +53,31 @@ def load_ground_truth(path):
     return gt
 
 
-from ui_helpers import disposition_color  # moved to a side-effect-free module
+def show_scores(title, rows, labels):
+    st.markdown(f"#### {title}")
+    counts = aggregate(rows)
+    for column, (label, key) in zip(st.columns(5), labels.items()):
+        column.metric(label, f"{counts[key]}/{len(rows)}")
+
+
+def typed_origins(provider):
+    """The origin of the Base URL in the last run of this script, and of the one in the field now."""
+    before = st.session_state["connection"].get(provider, "")
+    now = st.session_state.get(f"base_url_{provider}", before)
+    return [origin(url.strip() or environment_url(provider)) for url in (before, now)]
+
+
+def keep_typed_key(provider, field):
+    """Keep a typed API key for the address that was already set when it was typed."""
+    before, now = typed_origins(provider)
+    key = st.session_state[field].strip()
+    # If the address changed in the same step, nobody knows which one the key was meant for.
+    if before == now or not key:
+        st.session_state["connection"][provider, before] = key
+
+
+from paste_core import provider_endpoint
+from ui_helpers import show_alert_header, show_answer, without_broken_unicode
 
 
 import paste_tab
@@ -61,12 +89,14 @@ mode = st.sidebar.radio("Mode", ["Analyst", "Evaluator"],
                         help="Analyst hides ground truth (use during assisted timing). "
                              "Evaluator reveals scoring (use only after the run).")
 provider = st.sidebar.selectbox("Provider", ["mock", "ollama", "openai", "anthropic"])
-default_model = {"mock": "mock", "ollama": "llama3.1", "openai": "gpt-5.5",
+default_model = {"mock": "mock", "ollama": "llama3.1:8b", "openai": "gpt-5.5",
                   "anthropic": "claude-sonnet-5"}[provider]
 model = st.sidebar.text_input("Model", value=default_model)
 
 # --- connection settings (API key / base URL) ---
 # Precedence: what you type here > shell env var > .env file (loaded by llm.py).
+# What is typed counts for this browser session only.
+typed = st.session_state.setdefault("connection", {})
 if provider != "mock":
     with st.sidebar.expander("🔑 Connection", expanded=False):
         key_var = {
@@ -74,33 +104,29 @@ if provider != "mock":
             "openai": "OPENAI_API_KEY",
             "ollama": "OLLAMA_API_KEY",
         }[provider]
-        base_var = {
-            "openai": "OPENAI_BASE_URL",
-            "ollama": "OLLAMA_BASE_URL",
-        }.get(provider)
-        default_base = {
-            "ollama": os.environ.get(
-                "OLLAMA_BASE_URL", "http://localhost:11434/v1"
-            ),
-            "openai": os.environ.get(
-                "OPENAI_BASE_URL", "https://api.openai.com/v1"
-            ),
-            "anthropic": "(fixed)",
-        }[provider]
+        # Both fields need a key. Their defaults follow what is typed, and without a key
+        # Streamlit would treat them as new fields and drop every second edit.
+        key_field = f"api_key_{provider}"
+        before, now = typed_origins(provider)
+        if before != now and st.session_state.get(key_field):
+            st.session_state[key_field] = ""  # The key in this field was for the old address.
         if provider != "anthropic":
-            base = st.text_input("Base URL", value=default_base,
+            start = environment_url(provider)
+            base = st.text_input("Base URL", value=typed.get(provider) or start,
+                                 key=f"base_url_{provider}", placeholder=start,
                                  help="Ollama: http://localhost:11434/v1 · "
                                       "NVIDIA: https://integrate.api.nvidia.com/v1 · "
-                                      "OpenAI: https://api.openai.com/v1")
-            if base:
-                os.environ[base_var] = base.strip()
-        existing = os.environ.get(key_var, "")
-        api_key = st.text_input(f"{key_var}", value="", type="password",
-                                placeholder="already set from env/.env" if existing else "paste key")
-        if api_key:
-            os.environ[key_var] = api_key.strip()
-        src = ("typed here" if api_key else ("env/.env" if existing else "NOT SET"))
-        if provider == "ollama" and not existing:
+                                      "OpenAI: https://api.openai.com/v1 · "
+                                      "A new address needs its own API key.")
+            typed[provider] = base.strip() or start
+        # A copy, because an edit starts a new run while a slow call of this one still goes on.
+        TYPED.set(dict(typed))
+        key = api_key(provider, base_url(provider))
+        st.text_input(f"{key_var}", value="", type="password", key=key_field,
+                      placeholder="already set" if key else "paste key",
+                      on_change=keep_typed_key, args=(provider, key_field))
+        src = "NOT SET for this address" if not key else "typed here" if typed.get((provider, now)) else "env/.env"
+        if provider == "ollama" and not key:
             st.caption("Ollama needs no key.")
         else:
             st.caption(f"Key source: **{src}**")
@@ -117,7 +143,8 @@ st.sidebar.info("Every output is a **DRAFT**. The assistant takes **no action** 
 try:
     alerts = load_corpus(CORPUS)
 except Exception as e:
-    st.error(f"Could not load corpus at `{CORPUS}`: {e}")
+    st.error("Could not load the alert corpus.")
+    st.code(f"{CORPUS}\n{type(e).__name__}: {e}", language="text", wrap_lines=True)
     st.stop()
 by_id = {a["alert_id"]: a for a in alerts}
 
@@ -132,6 +159,7 @@ with rendered[0]:
     aid = choice.split(" ")[0]
     alert = by_id[aid]
     viewed = apply_view(redact_alert(alert), view)
+    show_alert_header(alert)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -141,47 +169,34 @@ with rendered[0]:
         st.subheader(f"Redacted · {view} view (what the model receives)")
         st.json(viewed, expanded=False)
 
+    config = {"provider": provider, "model_requested": model, "view": view, "prompt_name": prompt_name,
+              "endpoint": display_endpoint(provider_endpoint(provider))}
     if st.button("🤖 Triage with assistant", type="primary"):
-        with st.spinner(f"Calling {provider}/{model} …"):
+        with st.spinner("Calling the model …"):
             try:
                 raw = call_llm(provider, system, build_user_prompt(viewed), model)
-                out = parse_response(raw)
+                ok, errors, out = validate_output(parse_response(raw))
             except Exception as e:
-                out = {"_error": str(e)}
-        if out.get("_error"):
-            st.error(f"Model call failed: {out['_error']}")
-        elif out.get("_parse_error"):
-            st.warning("Model did not return valid JSON:")
-            st.code(out.get("_raw", ""))
-        else:
-            ok, errors, out = validate_output(out)
-            st.warning("⚠️ DRAFT — analyst must review. The assistant took no action and received no secrets.")
-            if not ok:
-                st.error(f"Output failed schema validation: {errors}")
-            disp = out.get("disposition_suggestion", "needs_investigation")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("ATT&CK", out.get("attack_technique_id") or "—", out.get("attack_technique_name", ""))
-            m2.markdown(f"**Disposition**  \n:{disposition_color(disp)}[{disp}]")
-            m3.metric("Confidence", out.get("confidence", "—"))
-            st.markdown("#### Summary")
-            for line in (out.get("summary") or []):
-                st.markdown(f"- {line}")
-            st.markdown("#### Suggested investigation queries")
-            queries = out.get("investigation_queries")
-            if isinstance(queries, str):
-                queries = [queries]
-            if not queries:
-                st.caption("_The model returned no investigation queries for this alert._")
-            else:
-                for q in queries:
-                    st.code(q if isinstance(q, str) else json.dumps(q), language="text")
-            st.markdown("#### Draft user message *(editable — review before sending)*")
-            st.text_area("draft", value=out.get("draft_user_message", ""), height=100,
-                         label_visibility="collapsed")
-            if out.get("caveats"):
-                st.markdown(f"**Caveats:** {out['caveats']}")
+                ok, errors, out = None, [f"{type(e).__name__}: {e}"], {}
+        st.session_state["triage_result"] = without_broken_unicode({
+            "result_id": uuid4().hex, "alert_id": aid, "config": config,
+            "schema_valid": ok, "schema_errors": errors, "output": out})
+
+    # The answer lives in session state and is drawn outside the button, so that a
+    # rerun (an edited draft, a sidebar change) does not throw it away.
+    result = st.session_state.get("triage_result")
+    if result and result["alert_id"] != aid:
+        result = None
+        del st.session_state["triage_result"]
+    if result:
+        if result["config"] != config:
+            st.warning("The sidebar settings changed after this answer was created. "
+                       "Run it again to update it.")
+        show_answer(result["output"], result["schema_valid"], result["schema_errors"],
+                    result["config"], f"triage_draft_{result['result_id']}")
+        if result["schema_valid"]:
             with st.expander("Raw assistant JSON"):
-                st.json(out)
+                st.json(result["output"])
 
 # ================= paste & inspect =================
 with rendered[1]:
@@ -207,12 +222,17 @@ if mode == "Evaluator":
                 sc = score_alert(gt, out)
                 rows.append({"alert_id": a["alert_id"], "ground_truth": gt, **sc})
                 prog.progress((i + 1) / len(alerts))
-            agg = aggregate(rows)
-            n = agg["n"] or 1
-            cols = st.columns(5)
-            cols[0].metric("Technique exact", f"{agg['technique_exact_correct']}/{n}")
-            cols[1].metric("Technique relaxed", f"{agg['technique_relaxed_correct']}/{n}")
-            cols[2].metric("Disposition", f"{agg['disposition_correct']}/{n}")
-            cols[3].metric("Consistent", f"{agg['response_consistent']}/{n}")
-            cols[4].metric("Overall", f"{agg['overall_correct']}/{n}")
+            # As in the report: one total over both kinds of alert would hide each of them.
+            benign = [r for r in rows if r["ground_truth"].lower() == "benign"]
+            attacks = [r for r in rows if r["ground_truth"] and r not in benign]
+            common = {"Disposition": "disposition_correct", "Consistent": "response_consistent",
+                      "Overall": "overall_correct"}
+            show_scores("Attack alerts", attacks, {"Technique exact": "technique_exact_correct",
+                                                   "Technique relaxed": "technique_relaxed_correct",
+                                                   **common})
+            show_scores("Benign alerts", benign, {"No technique given": "technique_exact_correct",
+                                                  **common})
+            unknown = len(rows) - len(attacks) - len(benign)
+            if unknown:
+                st.caption(f"{unknown} alerts have no ground truth and are not counted.")
             st.dataframe(rows, width="stretch")
