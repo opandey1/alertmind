@@ -74,7 +74,9 @@ def render(*, provider, model, view, prompt_name):
     elif provider == "mock":
         st.caption("Mock provider — simulation only, not model-safety evidence.")
     else:
-        st.caption("Loopback model endpoint — real local inference, with no external data egress.")
+        st.caption("Model server on this computer. The alert goes straight to it, without a proxy or a "
+                   "redirect. The app cannot see whether that server passes it on, as Ollama does for "
+                   "its cloud models.")
         st.text(pc.display_endpoint(endpoint))
 
     if st.button("Run paste & inspect", key="paste_run", type="primary"):

@@ -90,10 +90,9 @@ class PastePipelineTests(unittest.TestCase):
         self.assertIn("_raw_response_omitted", proof)
 
     def test_consent_follows_the_endpoint_that_is_really_called(self):
-        # Outside the app, llm.py lets Ollama fall back to OPENAI_BASE_URL. The consent check must do
-        # the same, and only for Ollama.
         external, local = "https://external.example/v1", "http://127.0.0.1:11434/v1"
-        for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, True),
+        for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, False),
+                              ({"OLLAMA_BASE_URL": external}, True),
                               ({"OPENAI_BASE_URL": external, "OLLAMA_BASE_URL": local}, False)):
             with self.subTest(urls=urls), patch.dict(os.environ, urls):
                 for name in {"OPENAI_BASE_URL", "OLLAMA_BASE_URL"} - set(urls):
@@ -113,7 +112,7 @@ class PastePipelineTests(unittest.TestCase):
             for provider in ("ollama", "openai"):
                 with self.subTest(base=base, provider=provider), \
                         patch.dict(os.environ, {f"{provider.upper()}_BASE_URL": base, "OPENAI_API_KEY": "k"}), \
-                        patch("llm.requests.post", side_effect=error):
+                        patch("requests.adapters.HTTPAdapter.send", side_effect=error):
                     result = pc.run_paste_pipeline("{}", provider=provider, model="m", consent=True)
                     self.assertEqual(result["call_status"], "error")
                     for record in (result, pc.build_proof_markdown(result), build_adhoc_audit_record(result)):

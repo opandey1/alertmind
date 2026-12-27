@@ -151,12 +151,12 @@ class PlainTextTests(unittest.TestCase):
 
     def test_unusable_base_url_is_refused_and_shown_only_in_its_own_field(self):
         base = f"http://user:PW-IN-URL@127.0.0.1:9/{PAYLOAD}"
-        with patch.dict(os.environ), patch("llm.requests.post") as post:
+        with patch.dict(os.environ), patch("requests.adapters.HTTPAdapter.send") as send:
             app = click(configure("ollama", Base_URL=base), "🤖 Triage with assistant")
             widget(app.text_area, "Alert JSON or plain text").set_value("{}")
             app.run(timeout=30)
             click(app, "Run paste & inspect")
-        post.assert_not_called()
+        send.assert_not_called()
         self.assertEqual(shown(app.code).count("OLLAMA_BASE_URL must be a plain http(s) address"), 2)
         for marker in ("PW-IN-URL", "leak.png"):
             self.assertEqual(types_showing(app, marker), {"text_input"})
@@ -325,12 +325,12 @@ class ConnectionTests(unittest.TestCase):
 
     def sent(self, app, button="🤖 Triage with assistant"):
         """Click, and return every (address, credential) that would leave the app."""
-        with patch("llm.requests.post", side_effect=OSError("offline")) as post:
+        with patch("requests.adapters.HTTPAdapter.send", side_effect=OSError("offline")) as send:
             click(app, button)
         self.assertEqual(len(app.exception), 0)
-        headers = [call.kwargs["headers"] for call in post.call_args_list]
-        return [(call.args[0].removesuffix("/chat/completions"), sent.get("Authorization") or sent["x-api-key"])
-                for call, sent in zip(post.call_args_list, headers)]
+        requests = [call.args[0] for call in send.call_args_list]
+        return [(request.url.removesuffix("/chat/completions"),
+                 request.headers.get("Authorization") or request.headers["x-api-key"]) for request in requests]
 
     def test_a_key_is_only_sent_to_the_address_it_was_given_for(self):
         url, key = (lambda value: ("Base URL", value)), (lambda value: ("OPENAI_API_KEY", value))
@@ -440,9 +440,9 @@ class ConnectionTests(unittest.TestCase):
         def edit_during_the_call(*args, **kwargs):
             connection["openai"] = self.A
             raise OSError("offline")
-        with patch("llm.requests.post", side_effect=edit_during_the_call) as post:
+        with patch("requests.adapters.HTTPAdapter.send", side_effect=edit_during_the_call) as send:
             click(app, "Run batch over corpus")
-        self.assertEqual({call.args[0] for call in post.call_args_list}, {self.B + "/chat/completions"})
+        self.assertEqual({call.args[0].url for call in send.call_args_list}, {self.B + "/chat/completions"})
 
     def test_a_missing_key_is_explained(self):
         app = self.edit(configure("openai"), ("Base URL", self.B))

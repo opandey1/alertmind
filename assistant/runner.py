@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from redact import redact_alert
 from views import apply_view
 from prompts import get_system_prompt, build_user_prompt
-from llm import call_llm_meta, parse_response
+from llm import base_url, call_llm_meta, display_endpoint, parse_response
 from scoring import score_alert, aggregate
 from schema import validate_output
 
@@ -138,6 +138,7 @@ def main():
     os.makedirs(_win_long(run_dir), exist_ok=True)
 
     outputs, score_rows = {}, []
+    print(f"base URL: {display_endpoint(base_url(args.provider))}")  # Before the first alert is sent.
     with open(_win_long(os.path.join(run_dir, "audit-log.jsonl")), "w", encoding="utf-8") as audit:
         for a in alerts:
             aid = a["alert_id"]

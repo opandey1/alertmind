@@ -9,7 +9,6 @@ import os
 import socket
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -247,10 +246,10 @@ class ProviderPayloadTests(unittest.TestCase):
             for root in UNUSABLE_ROOTS:
                 with self.subTest(provider=provider, root=root), \
                         patch.dict(os.environ, {variable: root, "OPENAI_API_KEY": "k"}), \
-                        patch.object(llm.requests, "post") as post:
+                        patch("requests.adapters.HTTPAdapter.send") as send:
                     with self.assertRaisesRegex(RuntimeError, f"{variable} must be a plain") as caught:
                         llm.call_llm_meta(provider, "system", "user", "m")
-                    post.assert_not_called()
+                    send.assert_not_called()
                     self.assertNotIn(MARK, f"{caught.exception} {vars(caught.exception)}")
                     self.assertNotIn(MARK, llm.display_endpoint(root))
 
@@ -273,31 +272,10 @@ class ProviderPayloadTests(unittest.TestCase):
                 ("https://user@a.example/v1", None), ("https://a.example/v1?x", None), ("a.example", None), ("", None)):
             with self.subTest(url=url), patch.dict(os.environ, environment):
                 self.assertEqual(llm.api_key("openai", url), key)
-        with patch.dict(os.environ, environment), patch.object(llm.requests, "post") as post, \
+        with patch.dict(os.environ, environment), patch("requests.adapters.HTTPAdapter.send") as send, \
                 self.assertRaisesRegex(RuntimeError, "not set for https://c.example:443"):
             llm.call_llm_meta("openai", "system", "user", "m")
-        post.assert_not_called()
-
-    def test_an_older_configuration_moves_a_batch_run_but_no_ollama_key(self) -> None:
-        """Without OLLAMA_BASE_URL, OPENAI_BASE_URL may name the Ollama server. No Ollama key belongs to it."""
-        older, own, local = "https://older.example/v1", "https://own.example/v1", "http://localhost:11434/v1"
-        for value, address, key in ((None, older, None), (own, own, "start-ollama"),
-                                    ("", local, "start-ollama"), (" ", local, "start-ollama")):
-            with self.subTest(OLLAMA_BASE_URL=value), \
-                    patch.dict(os.environ, {"OPENAI_BASE_URL": f" {older} ", "OLLAMA_API_KEY": "start-ollama"}), \
-                    patch.object(sys, "argv", ["preflight.py", "--provider", "ollama", "--model", "m"]), \
-                    patch.object(llm.requests, "get", return_value=Mock(status_code=404, text="")) as get, \
-                    patch.object(llm.requests, "post", side_effect=OSError) as post, \
-                    contextlib.redirect_stdout(io.StringIO()) as printed:
-                os.environ.pop("OLLAMA_BASE_URL", None)
-                if value is not None:
-                    os.environ["OLLAMA_BASE_URL"] = value
-                preflight.main()
-                self.assertEqual([get.call_args.args[0], post.call_args.args[0]],
-                                 [address + "/models", address + "/chat/completions"])
-                self.assertEqual([call.call_args.kwargs["headers"].get("Authorization") for call in (get, post)],
-                                 [key and f"Bearer {key}", f"Bearer {key or 'ollama'}"])
-                self.assertIn("OLLAMA_API_KEY: " + ("set" if key else "not required"), printed.getvalue())
+        send.assert_not_called()
 
     def test_an_empty_openai_address_counts_as_not_set(self) -> None:
         for value in ("", " "):
@@ -312,7 +290,7 @@ class ProviderPayloadTests(unittest.TestCase):
                       library.InvalidHeader, library.ChunkedEncodingError, ValueError):
             for provider in ("ollama", "openai", "anthropic"):
                 with self.subTest(error=error.__name__, provider=provider), patch.dict(os.environ, keys), \
-                        patch.object(llm.requests, "post", side_effect=error(f"quotes {MARK}")):
+                        patch("requests.adapters.HTTPAdapter.send", side_effect=error(f"quotes {MARK}")):
                     with self.assertRaisesRegex(llm.ProviderError, error.__name__) as caught:
                         llm.call_llm_meta(provider, "system", "user", "m")
                     self.assertNotIn(MARK, f"{caught.exception} {caught.exception.meta}")
@@ -337,7 +315,7 @@ class ProviderPayloadTests(unittest.TestCase):
                             ("http://127.0.0.1:9/v1", OSError(f"quotes {MARK}"))):
             with self.subTest(root=root), tempfile.TemporaryDirectory() as out, \
                     patch.dict(os.environ, {"OLLAMA_BASE_URL": root}), \
-                    patch.object(llm.requests, "post", side_effect=error), \
+                    patch("requests.adapters.HTTPAdapter.send", side_effect=error), \
                     patch.object(sys, "argv", ["runner.py", "--provider", "ollama", "--model", "m", "--limit", "1",
                                                "--corpus", corpus, "--timing-log", timing, "--outdir", out]), \
                     contextlib.redirect_stdout(io.StringIO()) as printed:
@@ -387,14 +365,7 @@ class ProviderPayloadTests(unittest.TestCase):
                 "code": "unsupported_parameter",
             }
         }
-        fake_requests = SimpleNamespace(
-            post=Mock(return_value=response),
-            exceptions=SimpleNamespace(
-                Timeout=TimeoutError,
-                ConnectionError=ConnectionError,
-            ),
-        )
-        with patch.object(llm, "requests", fake_requests):
+        with patch.object(llm, "send", return_value=response):
             with self.assertRaisesRegex(
                 RuntimeError,
                 r"Unsupported parameter: max_tokens.*parameter=max_tokens",
@@ -479,18 +450,12 @@ class TimeoutOverrideTests(unittest.TestCase):
     def test_timeout_override_is_passed_to_post_and_restored(self) -> None:
         captured = {}
 
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_send(method, url, timeout=None, **options):
             captured["timeout"] = timeout
             return completion_response()
 
-        fake_requests = SimpleNamespace(
-            post=fake_post,
-            exceptions=SimpleNamespace(
-                Timeout=TimeoutError, ConnectionError=ConnectionError
-            ),
-        )
         original = llm._TIMEOUT
-        with patch.object(llm, "requests", fake_requests):
+        with patch.object(llm, "send", fake_send):
             with llm.timeout_override(7):
                 llm._post("https://example.test/v1/chat/completions", {}, {"model": "m"})
         self.assertEqual(captured["timeout"], 7)
@@ -506,17 +471,11 @@ class TimeoutOverrideTests(unittest.TestCase):
     def test_timeout_environment_is_read_for_each_call(self) -> None:
         captured = []
 
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_send(method, url, timeout=None, **options):
             captured.append(timeout)
             return completion_response()
 
-        fake_requests = SimpleNamespace(
-            post=fake_post,
-            exceptions=SimpleNamespace(
-                Timeout=TimeoutError, ConnectionError=ConnectionError
-            ),
-        )
-        with patch.object(llm, "requests", fake_requests), patch.dict(
+        with patch.object(llm, "send", fake_send), patch.dict(
             os.environ, {"ALERTMIND_LLM_TIMEOUT": "11"}, clear=False
         ):
             llm._post("https://example.test/v1/chat/completions", {}, {"model": "m"})
@@ -603,13 +562,7 @@ class FailurePathMetadataTests(unittest.TestCase):
         self.assertIn("ALERTMIND_MAX_TOKENS", str(ctx.exception))
 
     def test_transport_failure_still_reports_request_config(self) -> None:
-        fake_requests = SimpleNamespace(
-            post=Mock(side_effect=TimeoutError()),
-            exceptions=SimpleNamespace(
-                Timeout=TimeoutError, ConnectionError=ConnectionError
-            ),
-        )
-        with patch.object(llm, "requests", fake_requests), patch.dict(
+        with patch.object(llm, "send", side_effect=llm.requests.exceptions.Timeout()), patch.dict(
             os.environ,
             {
                 "OPENAI_BASE_URL": "https://api.openai.com/v1",

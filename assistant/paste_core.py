@@ -17,11 +17,10 @@ This module has no Streamlit dependency, so the whole pipeline is unit-testable.
 import datetime as _dt
 import json
 import re
-from urllib.parse import urlsplit
 
 import injection
 from audit import short_sha
-from llm import base_url, call_llm_meta, display_endpoint, parse_response
+from llm import base_url, call_llm_meta, display_endpoint, is_loopback, parse_response
 from prompts import build_user_prompt, get_system_prompt
 from redact import redact_alert_with_trace
 from schema import validate_output
@@ -39,26 +38,11 @@ def provider_endpoint(provider: str) -> str:
     return base_url(provider)
 
 
-def _is_loopback_endpoint(endpoint: str) -> bool:
-    try:
-        p = urlsplit(endpoint)
-        host = (p.hostname or "").lower().rstrip(".")
-        if p.scheme not in {"http", "https"}:
-            return endpoint == "local://mock"
-        if host == "localhost" or host == "::1":
-            return True
-        parts = host.split(".")
-        return len(parts) == 4 and parts[0] == "127" and all(
-            part.isdigit() and 0 <= int(part) <= 255 for part in parts)
-    except Exception:
-        return False
-
-
 def requires_egress_consent(provider: str, endpoint: str = "") -> bool:
-    """Fail closed: only mock and verified loopback endpoints skip consent."""
+    """Fail closed: only mock and this computer skip consent. llm.py calls the latter without a proxy."""
     if provider == "mock":
         return False
-    return not _is_loopback_endpoint(endpoint or provider_endpoint(provider))
+    return not is_loopback(endpoint or provider_endpoint(provider))
 
 
 def consent_context_hash(raw_text: str, provider: str, model: str) -> str:

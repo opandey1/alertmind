@@ -257,7 +257,7 @@ This connection is a target state only. No report result, live demonstration or 
 - **Snapshots and cleanup:** clean snapshots are taken before controlled validation; the attack runbook includes teardown procedures and distinguishes thin simulations from direct behaviour.
 - **Secrets:** generated credentials and certificates are not committed. Redaction covers tested patterns but cannot guarantee removal of unknown, encoded or unlabelled secrets.
 - **Prompt injection:** detection and containment reduce risk but do not prove semantic resistance. No-tools architecture and analyst review limit machine-level impact.
-- **Hosted egress:** hosted providers receive only redacted synthetic lab data and require explicit consent in Paste & inspect.
+- **Hosted egress:** hosted providers receive only redacted synthetic lab data and require explicit consent in Paste & inspect. The assistant follows no redirect, and uses no proxy for a model server on the same computer.
 - **Resource management:** VMs are staggered on the constrained host; the SIEM plus one endpoint is the normal operating set.
 - **Recovery:** the Wazuh recovery procedure is documented in `docs/runbooks/wazuh-recovery.md`.
 
