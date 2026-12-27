@@ -123,7 +123,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 |---|---|---|
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI or third-party OpenAI-compatible API root |
 | `OPENAI_API_KEY` | — | OpenAI or compatible hosted-endpoint key |
-| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root; falls back to legacy `OPENAI_BASE_URL` configs |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root. Without it, batch runs and `preflight.py` use `OPENAI_BASE_URL` if that is set, because older configurations did. The app does not. |
 | `OLLAMA_API_KEY` | `ollama` | Optional; local Ollama ignores it |
 | `ANTHROPIC_API_KEY` | — | Anthropic |
 | `ALERTMIND_LLM_TIMEOUT` | `300` | Per-call timeout (s) |
@@ -325,11 +325,11 @@ The independent review on 26 December found three more defects (10 to 12). Four 
 | 13 | Every second edit of the Base URL or the API key was dropped. | Both fields have a fixed key. |
 | 14 | A password or key inside the Base URL reached error messages, the proof and the audit logs. | `llm.py` calls only a plain address: scheme, host, port and path. Any other Base URL is refused before the call and not repeated. Errors of the HTTP library are recorded by name only. |
 | 15 | An API key with a line break was quoted in full in the error message, and so in the proof and the audit logs. | `llm.py` refuses such a key before the call and does not quote it. `preflight.py` prints only the name of the error. |
-| 16 | With `OPENAI_BASE_URL` set and `OLLAMA_BASE_URL` unset, the consent check looked at another address than the one that is called. The app itself always sets both. | Both use the same order. |
+| 16 | With `OPENAI_BASE_URL` set and `OLLAMA_BASE_URL` unset, the consent check looked at another address than the one that is called. The app itself was not affected. | Both use the same order. |
 | 17 | Clearing the Base URL or the API key in the sidebar kept the typed value in use. | A cleared field goes back to the value from the shell or `.env`, else to the default. "Key source" now also says "typed here" after a change of the provider. |
 | 18 | An API key could be sent to another service: the key from `.env` to a newly typed Base URL, or the wrong one of two keys after one field was cleared. A key typed in one browser tab was also used by another tab. | A key belongs to the scheme, host and port it was given for. It is looked up by the address that is called. Typed settings belong to one browser session, and the app no longer changes the environment of the whole program. |
 
-A second review found defect 17, and two addresses that got through the first fix of 14. That fix removed secrets from the texts with patterns. Now such an address is refused instead of cleaned. A third review found defect 18, which the fix of 17 had made worse.
+A second review found defect 17, and two addresses that got through the first fix of 14. That fix removed secrets from the texts with patterns. Now such an address is refused instead of cleaned. A third review found defect 18, which the fix of 17 had made worse. The fix of 18 then let the app use `OPENAI_BASE_URL` for Ollama, which only batch runs did before. A fourth review found that. In the app each provider has only its own address again, and no Ollama key goes to an address that only `OPENAI_BASE_URL` names.
 
 The committed runs contain no such password or key.
 

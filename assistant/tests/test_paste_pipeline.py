@@ -90,7 +90,8 @@ class PastePipelineTests(unittest.TestCase):
         self.assertIn("_raw_response_omitted", proof)
 
     def test_consent_follows_the_endpoint_that_is_really_called(self):
-        # llm.py lets Ollama fall back to OPENAI_BASE_URL, so the consent check must do the same.
+        # Outside the app, llm.py lets Ollama fall back to OPENAI_BASE_URL. The consent check must do
+        # the same, and only for Ollama.
         external, local = "https://external.example/v1", "http://127.0.0.1:11434/v1"
         for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, True),
                               ({"OPENAI_BASE_URL": external, "OLLAMA_BASE_URL": local}, False)):
@@ -100,6 +101,8 @@ class PastePipelineTests(unittest.TestCase):
                 self.assertEqual(pc.provider_endpoint("ollama"),
                                  llm.provider_request_info("ollama", "m")["base"])
                 self.assertEqual(pc.requires_egress_consent("ollama"), consent)
+                self.assertEqual(pc.provider_endpoint("anthropic"), "https://api.anthropic.com/v1")
+                self.assertEqual(pc.provider_endpoint("mock"), "local://mock")
 
     def test_a_failed_call_leaves_no_secret_in_result_proof_or_audit(self):
         mark = "MARK-IN-URL"

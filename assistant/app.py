@@ -118,7 +118,7 @@ if provider != "mock":
                                       "NVIDIA: https://integrate.api.nvidia.com/v1 · "
                                       "OpenAI: https://api.openai.com/v1 · "
                                       "A new address needs its own API key.")
-            typed[provider] = base.strip()
+            typed[provider] = base.strip() or start
         # A copy, because an edit starts a new run while a slow call of this one still goes on.
         TYPED.set(dict(typed))
         key = api_key(provider, base_url(provider))

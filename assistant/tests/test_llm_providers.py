@@ -34,7 +34,7 @@ UNUSABLE_ROOTS = (
     f"ftp://user:{MARK}@example.invalid/v1", f"http://user:{MARK}/@127.0.0.1:9/v1",
     f"http://user:12/{MARK}@127.0.0.1:9/v1", f"http://user:12?{MARK}@127.0.0.1:9/v1",
     f"http://127.0.0.1:{MARK}/v1", f"http://[::1/{MARK}", f"http://127.0.0.1\\{MARK}@example.invalid/v1",
-    "", "http://", "http://ex\u00e4mple.invalid/v1", "localhost:11434/v1", "local://mock", "(invalid endpoint)")
+    "http://", "http://ex\u00e4mple.invalid/v1", "localhost:11434/v1", "local://mock", "(invalid endpoint)")
 
 
 def completion_response(content: str = "pong") -> Mock:
@@ -277,6 +277,32 @@ class ProviderPayloadTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "not set for https://c.example:443"):
             llm.call_llm_meta("openai", "system", "user", "m")
         post.assert_not_called()
+
+    def test_an_older_configuration_moves_a_batch_run_but_no_ollama_key(self) -> None:
+        """Without OLLAMA_BASE_URL, OPENAI_BASE_URL may name the Ollama server. No Ollama key belongs to it."""
+        older, own, local = "https://older.example/v1", "https://own.example/v1", "http://localhost:11434/v1"
+        for value, address, key in ((None, older, None), (own, own, "start-ollama"),
+                                    ("", local, "start-ollama"), (" ", local, "start-ollama")):
+            with self.subTest(OLLAMA_BASE_URL=value), \
+                    patch.dict(os.environ, {"OPENAI_BASE_URL": f" {older} ", "OLLAMA_API_KEY": "start-ollama"}), \
+                    patch.object(sys, "argv", ["preflight.py", "--provider", "ollama", "--model", "m"]), \
+                    patch.object(llm.requests, "get", return_value=Mock(status_code=404, text="")) as get, \
+                    patch.object(llm.requests, "post", side_effect=OSError) as post, \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                os.environ.pop("OLLAMA_BASE_URL", None)
+                if value is not None:
+                    os.environ["OLLAMA_BASE_URL"] = value
+                preflight.main()
+                self.assertEqual([get.call_args.args[0], post.call_args.args[0]],
+                                 [address + "/models", address + "/chat/completions"])
+                self.assertEqual([call.call_args.kwargs["headers"].get("Authorization") for call in (get, post)],
+                                 [key and f"Bearer {key}", f"Bearer {key or 'ollama'}"])
+                self.assertIn("OLLAMA_API_KEY: " + ("set" if key else "not required"), printed.getvalue())
+
+    def test_an_empty_openai_address_counts_as_not_set(self) -> None:
+        for value in ("", " "):
+            with self.subTest(value=value), patch.dict(os.environ, {"OPENAI_BASE_URL": value}):
+                self.assertEqual(llm.provider_request_info("openai", "m")["base"], "https://api.openai.com/v1")
 
     def test_errors_of_the_http_library_are_recorded_by_name_only(self) -> None:
         """Their texts quote addresses, headers and proxy settings."""

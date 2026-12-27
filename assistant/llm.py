@@ -206,8 +206,8 @@ _ENDPOINT = re.compile(
     r"(([\w.-]+|\[[\da-f:.]+\])(?::(\d{1,5}))?(?:/[\w.~!$&'()*+,;=:%/-]*)?)"
     r"(?:[?#][^@]*)?", re.ASCII | re.IGNORECASE)
 
-# What was typed into the app's sidebar, for one browser session: {provider: Base URL} and
-# {(provider, origin): API key}. Batch runs and preflight.py use only the environment.
+# The connection settings of the app's sidebar, for one browser session: {provider: Base URL} and
+# {(provider, origin): typed API key}. Batch runs and preflight.py use only the environment.
 TYPED = contextvars.ContextVar("typed connection settings", default={})
 
 
@@ -230,20 +230,24 @@ def origin(url: str):
 
 
 def environment_url(provider: str) -> str:
-    """The Base URL from the shell or .env, else the default."""
-    url = {"mock": "local://mock", "anthropic": "https://api.anthropic.com/v1"}.get(provider, "")
-    if provider == "openai":
-        url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
-    if provider == "ollama":
-        # OPENAI_BASE_URL remains a compatibility fallback for older .env files.
-        url = os.environ.get("OLLAMA_BASE_URL",
-                             os.environ.get("OPENAI_BASE_URL", "http://localhost:11434/v1"))
-    return url.strip()
+    """The provider's own Base URL from the shell or .env, else its default."""
+    own = os.environ.get(f"{provider.upper()}_BASE_URL", "") if provider in ("openai", "ollama") else ""
+    return own.strip() or {
+        "mock": "local://mock",
+        "openai": "https://api.openai.com/v1",
+        "ollama": "http://localhost:11434/v1",
+        "anthropic": "https://api.anthropic.com/v1",
+    }.get(provider, "")
 
 
 def base_url(provider: str) -> str:
-    """The Base URL in use: the typed one, else the one from the environment."""
-    return TYPED.get().get(provider) or environment_url(provider)
+    """The Base URL in use. The app always sets one, the others use the environment."""
+    url = TYPED.get().get(provider)
+    if not url and provider == "ollama" and "OLLAMA_BASE_URL" not in os.environ:
+        # Older .env files name the Ollama server here. Only batch runs and preflight.py still
+        # accept that, and only as an address: an Ollama key does not belong to it.
+        url = os.environ.get("OPENAI_BASE_URL", "").strip()
+    return url or environment_url(provider)
 
 
 def api_key(provider: str, url: str):

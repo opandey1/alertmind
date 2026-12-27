@@ -13,7 +13,6 @@ Usage:
 """
 import argparse
 import json
-import os
 import sys
 import time
 
@@ -40,8 +39,6 @@ def main():
     request_info = None
     if args.provider == "anthropic":
         base = "https://api.anthropic.com/v1"
-        key = os.environ.get("ANTHROPIC_API_KEY", "")
-        key_var = "ANTHROPIC_API_KEY"
     else:
         try:
             request_info = llm.provider_request_info(
@@ -51,12 +48,8 @@ def main():
             print(f"CONFIG ERROR: {exc}")
             return 1
         base = request_info["base"]
-        if args.provider == "ollama":
-            key = os.environ.get("OLLAMA_API_KEY", "")
-            key_var = "OLLAMA_API_KEY"
-        else:
-            key = os.environ.get("OPENAI_API_KEY", "")
-            key_var = "OPENAI_API_KEY"
+    key_var = f"{args.provider.upper()}_API_KEY"
+    key = llm.api_key(args.provider, base)  # The one that the call would send.
 
     print(f"provider     : {args.provider}")
     print(f"model        : {args.model}")

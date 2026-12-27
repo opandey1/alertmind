@@ -313,6 +313,8 @@ class ConnectionTests(unittest.TestCase):
         environment = patch.dict(os.environ, start)
         environment.start()
         self.addCleanup(environment.stop)
+        for name in ("OLLAMA_BASE_URL", "OLLAMA_API_KEY"):
+            os.environ.pop(name, None)
 
     def edit(self, app, *steps):
         """Change one field after the other, as a person does. The script runs after each."""
@@ -354,7 +356,8 @@ class ConnectionTests(unittest.TestCase):
 
     def test_ollama_and_anthropic_follow_the_same_rule(self):
         a, b, fixed = "http://127.0.0.1:1/v1", "http://127.0.0.1:2/v1", "https://api.anthropic.com/v1/messages"
-        start = {"OLLAMA_BASE_URL": a, "OLLAMA_API_KEY": "start-ollama", "ANTHROPIC_API_KEY": "start-anthropic"}
+        start = {"OLLAMA_BASE_URL": a, "OLLAMA_API_KEY": "start-ollama", "ANTHROPIC_API_KEY": "start-anthropic",
+                 "ANTHROPIC_BASE_URL": b}  # Other tools use this one. Here the address is fixed.
         for provider, steps, expected in (
                 ("ollama", (), (a, "Bearer start-ollama")),
                 ("ollama", (("Base URL", b),), (b, "Bearer ollama")),  # Ollama needs no key.
@@ -363,6 +366,37 @@ class ConnectionTests(unittest.TestCase):
                 ("anthropic", (("ANTHROPIC_API_KEY", "typed"), ("ANTHROPIC_API_KEY", "")), (fixed, "start-anthropic"))):
             with self.subTest(provider=provider, steps=steps), patch.dict(os.environ, start):
                 self.assertEqual(self.sent(self.edit(configure(provider), *steps)), [expected])
+
+    def test_ollama_stays_local_unless_its_own_address_is_set(self):
+        """OPENAI_BASE_URL is set in every case. It is neither Ollama's address nor that of its key."""
+        local, own = "http://localhost:11434/v1", "https://ollama.example/v1"
+        key, url = {"OLLAMA_API_KEY": "start-ollama"}, (lambda value: ("Base URL", value))
+        for environment, steps, address, credential in (
+                ({}, (), local, "ollama"),
+                (key, (), local, "start-ollama"),
+                (key, (url(""),), local, "start-ollama"),
+                (key, (url(self.B), url("")), local, "start-ollama"),
+                (key, (("OLLAMA_API_KEY", "typed-key"), url("")), local, "typed-key"),
+                ({**key, "OLLAMA_BASE_URL": ""}, (), local, "start-ollama"),
+                (key, (url(self.A),), self.A, "ollama"),
+                ({**key, "OLLAMA_BASE_URL": own}, (), own, "start-ollama"),
+                ({**key, "OLLAMA_BASE_URL": own}, (url(self.B), url("")), own, "start-ollama")):
+            with self.subTest(environment=environment, steps=steps), patch.dict(os.environ, environment):
+                expected = address, f"Bearer {credential}"
+                app = self.edit(configure("ollama"), *steps)
+                field = widget(app.text_input, "Base URL")
+                self.assertEqual(field.value or field.placeholder, address)
+                self.assertEqual("typed here" in shown(app.caption), credential == "typed-key")
+                self.assertEqual(self.sent(app), [expected])
+                widget(app.radio, "Mode").set_value("Evaluator")
+                widget(app.text_area, "Alert JSON or plain text").set_value("{}")
+                app.run(timeout=30)
+                self.assertEqual(self.sent(app, "Run batch over corpus"), [expected] * 20)
+                self.assertEqual(bool(app.checkbox), address != local)
+                if app.checkbox:
+                    self.assertEqual(self.sent(app, "Run paste & inspect"), [])
+                    app.checkbox(key="paste_consent").check()
+                self.assertEqual(self.sent(app, "Run paste & inspect"), [expected])
 
     def test_a_key_that_arrives_with_a_new_address_is_not_kept(self):
         """Both edits can arrive together after a slow call. Nobody knows which address was meant."""
