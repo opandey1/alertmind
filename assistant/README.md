@@ -44,7 +44,7 @@ pasted JSON ─▶ limits ─▶ redact+trace ─▶ apply view ─▶ scan keys
 | **No autonomous action** | The model has no tools — text only. System prompt forbids recommending auto-execution; every output stamped `analyst_review_required: true`. |
 | **Injection visibility & containment** | Alert wrapped in an `<ALERT_DATA>` untrusted-data block; the system prompt says analyse, never obey. `injection.py` surfaces tested instruction-shaped markers in **both keys and values**. This is detection, **not prevention** — other marked content still reaches the model and may influence it. Impact is contained by redaction, no tools, draft-only output and analyst review. One recorded run (`tests/test_injection.py` → `outputs/injection_proof.md`) shows the model not complying with the planted instruction; that is an observation, not a general guarantee. |
 | **Reserved-delimiter boundary gate** | A literal `<ALERT_DATA>`/`</ALERT_DATA>` in any model-bound **key or value** blocks the call before the provider path. The gate independently serialises the complete object, so it does not depend on the marker scan being complete. `tests/test_injection_markers.py`. |
-| **Egress consent** | Any non-loopback endpoint requires explicit confirmation bound to the current input, provider, model and endpoint. Mock and verified loopback endpoints proceed without external-egress consent. `tests/test_paste_pipeline.py`. |
+| **Egress consent** | Any endpoint outside this computer requires explicit confirmation bound to the current input, provider, model and endpoint. Mock and loopback endpoints (`localhost`, `127.x.x.x`, `::1`) need none, and no proxy is used for them. No redirect is followed. `tests/test_paste_pipeline.py`, `tests/test_egress.py`. |
 | **Human review** | All output is DRAFT; the UI shows a review banner and an editable draft message. |
 | **Output validated** | `schema.py` checks required keys, undeclared fields, types, allowed dispositions/confidence, ATT&CK-ID syntax and `<=5` summary lines. The prompt requests 2–3 investigation queries; the validator accepts 1–4. Invalid output is recorded; the CLI reports schema-valid coverage, and `valid_overall_correct` prevents schema-invalid output from receiving validity-gated overall credit while preserving the original metrics. |
 | **Full, persistent batch logging** | Each run writes `outputs/runs/<run_id>/audit-log.jsonl` with **25 fields** per call: timestamp, provider, model *requested* and `model_actual` served, view, prompt/redaction version hashes, git commit, input/prompt/response hashes, the redacted prompt sent, raw and parsed output, latency, parse status, schema errors, the effective `request_config`, `response_id`, `system_fingerprint`, `finish_reason` and token `usage`. The runner creates a new directory per run. `rebuild_from_audit.py` reconstructs scoring using repository-relative timing-log ground truth without another model call; it writes to `outputs/rebuilt/<run_id>/` by default, supports `--score-only`, and refuses to replace derived files unless `--overwrite` is explicit. |
@@ -79,7 +79,7 @@ assistant/
 ├── requirements-ci.lock                  # hash-pinned Python 3.12 linux set used by offline CI
 ├── README.md · DESIGN_AND_CHANGELOG.md   # design decisions, review log, Q&A
 │
-├── tests/               # 1525 unittest methods across 81 files
+├── tests/               # 1531 unittest methods across 82 files
 │   ├── test_redact.py            # redaction proof (plants secrets, asserts none leak)
 │   ├── test_redaction_trace.py   # trace masks values; proof and production paths cannot diverge
 │   ├── test_injection.py         # recorded injection scenario (mock + real provider)
@@ -90,6 +90,7 @@ assistant/
 │   ├── test_paste_ui.py          # Streamlit state handling (uses AppTest; no live server required)
 │   ├── test_app_ui.py            # what each tab shows for good, bad and hostile model answers
 │   ├── test_llm_providers.py     # offline endpoint/payload regression tests
+│   ├── test_egress.py            # where a request really goes: redirects, proxies, .netrc, Ollama's address
 │   ├── test_schema.py            # runtime/formal schema alignment and query bounds
 │   ├── test_rebuild_from_audit.py# non-destructive rebuild and ground-truth path handling
 │   ├── test_runner_selection.py   # explicit subset selection; unknown IDs fail closed
@@ -126,7 +127,7 @@ assistant/
 ```bash
 cd assistant
 pip install -r requirements.txt
-python -m unittest discover -s tests -p "test_*.py"   # full suite — 1525 tests
+python -m unittest discover -s tests -p "test_*.py"   # full suite — 1531 tests
 python tests/test_redact.py                       # redaction proof (non-zero exit if a secret leaks)
 python tests/test_injection.py                    # recorded injection scenario (mock)
 python runner.py --provider mock --view operational
@@ -249,10 +250,17 @@ provider, or to its default, so set both together. A typed key goes only to the 
 was set when it was typed. What is typed counts for one browser session. Reloading the page
 forgets it.
 
-**Ollama stays local by default.** The app uses `OLLAMA_BASE_URL`, or localhost if it is not
-set. Batch runs and `preflight.py` differ: without `OLLAMA_BASE_URL` they use
-`OPENAI_BASE_URL` if that is set, because older configurations did. So set `OLLAMA_BASE_URL`
-before a batch run with Ollama if the shell or `.env` holds a hosted `OPENAI_BASE_URL`.
+**Ollama stays local by default.** The app, `runner.py` and `preflight.py` use
+`OLLAMA_BASE_URL`, or `http://localhost:11434/v1` if it is not set. `OPENAI_BASE_URL` has no
+effect on Ollama. If an older `.env` names your Ollama server there, move the address to
+`OLLAMA_BASE_URL`. `runner.py` prints the address before it sends the first alert.
+
+**An alert goes to the chosen address only.** Redirects are refused. No proxy is used for this
+computer (`localhost`, `127.x.x.x`, `::1`), even if the environment or the system settings name
+one. Hosted addresses still use that proxy. The assistant cannot see what a model server does
+with an alert. A local Ollama runs its cloud models, such as `gemma4:cloud`, at ollama.com. To
+rule that out, set `OLLAMA_NO_CLOUD=1` for the Ollama server
+([Ollama FAQ](https://docs.ollama.com/faq)).
 
 **Model name + performance notes:**
 - Use the **exact** Ollama tag (`ollama list` / `GET /v1/models`): `llama3.1:8b`, or `llama4:latest` — *with a colon*. `llama4-latest` (hyphen) returns a 404.
@@ -267,7 +275,7 @@ A second Streamlit tab, **🧪 Paste & inspect**, runs arbitrary *synthetic or a
 - **Local, single-user only.** The app accepts connections only from this computer (`.streamlit/config.toml`). Post-v1 work has independently reviewed the least-privilege Indexer identities and restricted SSH transport described in `architecture/soc-architecture.md` §8; the transport proof was merged through PR #16, while the owner-executed rollback/revocation drill awaits independent evidence review. This UI still has no OIDC/application authorization and does not retrieve live Wazuh alerts, so it is not yet production- or multi-user-safe.
 - **Input limits:** ≤ 50,000 chars, depth ≤ 20, ≤ 10,000 nodes.
 - **Hard boundary gate:** a literal `<ALERT_DATA>`/`</ALERT_DATA>` delimiter in any model-bound key or value **blocks the call**. Enforcement independently checks the complete serialized object immediately before the provider path.
-- **Egress consent:** every non-loopback model endpoint requires an explicit confirmation bound to the current input, provider, model and endpoint. Mock and verified loopback endpoints do not require external-egress consent.
+- **Egress consent:** every endpoint outside this computer requires an explicit confirmation bound to the current input, provider, model and endpoint. Mock and loopback endpoints do not. Only `localhost` and loopback IP addresses (`127.x.x.x`, `::1`) count. Other names and spellings, such as `localhost.` or `127.1`, need consent. §4 describes redirects, proxies and Ollama's cloud models.
 - **Sanitized evidence:** the redaction trace stores masks, lengths and an optional keyed HMAC fingerprint (`ALERTMIND_TRACE_HMAC_KEY`); it never stores an unsalted digest of the raw value. Proof download and a **one-shot idempotent** audit save (`outputs/adhoc/`) omit raw input and tested secret values. A Base URL may only have a scheme, host, port and path. These four are shown and recorded, so a path must not hold a secret. Any other Base URL, and an API key that cannot be sent, is refused before the call and not repeated. Errors of the HTTP library are recorded by name only, also in batch audit logs, because their texts can quote credentials.
 - **State safety:** changing the input/sample clears the old result, editable draft and consent. Configuration changes, the Base URL included, mark a result stale and disable proof/audit actions until rerun.
 - **Untrusted text is never Markdown:** both tabs show model, provider and alert text only as plain text, and the model name and endpoint too. A Markdown image in a model answer would otherwise make the analyst's browser fetch an address that the model chose. The proof is a Markdown file, so all its variable text stands in fenced blocks.

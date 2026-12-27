@@ -123,7 +123,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 |---|---|---|
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI or third-party OpenAI-compatible API root |
 | `OPENAI_API_KEY` | — | OpenAI or compatible hosted-endpoint key |
-| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root. Without it, batch runs and `preflight.py` use `OPENAI_BASE_URL` if that is set, because older configurations did. The app does not. |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root. `OPENAI_BASE_URL` has no effect on Ollama. |
 | `OLLAMA_API_KEY` | `ollama` | Optional; local Ollama ignores it |
 | `ANTHROPIC_API_KEY` | — | Anthropic |
 | `ALERTMIND_LLM_TIMEOUT` | `300` | Per-call timeout (s) |
@@ -132,7 +132,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 | `ALERTMIND_OPENAI_REASONING_EFFORT` | *(unset)* | GPT-5/o-series reasoning effort. Unset = the model's vendor default applies (gpt-5.5: **medium**; supports `none|low|medium|high|xhigh`). Setting it changes the inference configuration and must be disclosed in any comparison. Reasoning tokens consume `ALERTMIND_MAX_TOKENS`. |
 | `ALERTMIND_CORPUS` / `ALERTMIND_TIMING` | relative paths | Streamlit input paths |
 
-**Precedence:** Streamlit sidebar input > shell env var > `.env` file. A cleared sidebar field goes back to the next one. An API key is only used for its own address: scheme, host and port. `.env` is gitignored.
+**Precedence:** Streamlit sidebar input > shell env var > `.env` file. A cleared sidebar field goes back to the next one. An API key is only used for its own address: scheme, host and port. Proxy settings of the environment or the system apply to hosted addresses only. `.env` is gitignored.
 
 ### 5.3 Provider endpoints
 
@@ -335,6 +335,20 @@ The committed runs contain no such password or key.
 
 Tests: `tests/test_app_ui.py`, `tests/test_paste_pipeline.py`, `tests/test_llm_providers.py`. Screenshots with the mock provider: [triage](../evidence/ui/assistant-ui-triage-2026-12-25.png), [paste](../evidence/ui/assistant-ui-paste-2026-12-25.png), [evaluator](../evidence/ui/assistant-ui-evaluator-2026-12-25.png). The week-3 screenshots stay as they were.
 
+### Egress protection — 27 December 2026
+
+An alert must not reach an address that nobody chose. The reviews of the UI branch found gaps that had to be closed before live alerts are connected. The first three were reproduced with real servers on one computer.
+
+| # | Defect | Fix |
+|---|---|---|
+| 19 | The client followed redirects. With HTTP 307 and 308 the next server got the alert, and for Anthropic the API key too. Its answer counted as the model's answer. | No redirect is followed. The call fails, and the error names the new server. |
+| 20 | If the environment or the system settings named a proxy, an alert for `localhost` went to that proxy, with the key and without consent. | No proxy is used for this computer. Hosted addresses still use it. |
+| 21 | Batch runs and `preflight.py` used `OPENAI_BASE_URL` for Ollama if `OLLAMA_BASE_URL` was not set. After the hosted example of the main README, a run with Ollama sent all alerts to the hosted server. | Ollama uses `OLLAMA_BASE_URL` or localhost, in every path. `runner.py` prints the address first. Older configurations have to move the address of their Ollama server to `OLLAMA_BASE_URL`. |
+| 22 | `localhost.`, `127.0.0.1.` and similar spellings needed no consent, although DNS can decide where they lead. | Only `localhost` and loopback IP addresses (`127.x.x.x`, `::1`) count as this computer. |
+| 23 | A `.netrc` file with an entry for the server, or a `default` entry, replaced the API key with its own login and password. | The given key is the one that is sent. |
+
+`request_options()` in `llm.py` sets these rules for every request. The consent check and the proxy rule use the same function, `is_loopback()`. Tests: `tests/test_egress.py`, at the adapter of the HTTP library.
+
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)
 
 A local, single-user Streamlit tab that runs synthetic or approved telemetry through the same redaction/view/prompt/model/schema pipeline as batch triage. Scope and honesty constraints:
@@ -415,7 +429,7 @@ The review judged the architecture distinction-level and faulted **measurement v
 - **Self-generation bias** — the analyst built the attacks and knows the answers; the unassisted 20/20 accuracy ceiling is optimistic.
 - **Small-model reliability** — an earlier llama3.1 run and retained Qwen pilots exposed malformed/truncated-output risk; the accepted operational and strict pairs are 40/40 valid for all three models, with Qwen using structured output plus the unchanged runtime validator.
 - **Redaction is risk-reduction, not a guarantee** (§3.1).
-- **Egress consent covers the configured address only.** The alert text can still leave without consent in two cases: a local server answers with a redirect, or a proxy is set in the environment without an exception for localhost (`NO_PROXY`). Only synthetic or approved telemetry may be pasted today. This has to be closed before live alerts are connected.
+- **Egress control ends at the model server.** An alert goes only to the configured address (§7, defects 19 to 23). The assistant cannot see what that server does with it. A local Ollama runs its cloud models, such as `gemma4:cloud`, at ollama.com, and the Paste tab does not ask for consent then. Before live alerts are connected, Ollama needs `OLLAMA_NO_CLOUD=1`, or cloud models need consent. Until then, paste only synthetic or approved telemetry.
 - **Small n (20), single environment, one accepted pair per comparison model** — results are directional, not statistically powered. Three models were measured: `llama3.1:8b` (local, `temperature=0`; historical pair byte-identical), `qwen3:8b` (local, explicit sampling config and seed, but candidate/final outputs differed), and `gpt-5.5-2026-04-23` (hosted, pinned snapshot, stochastic vendor-default reasoning effort).
 - **Learning effect** — the assisted pass is a second exposure to the same corpus; a washout and randomised order mitigate but do **not** eliminate it (no counterbalanced crossover was run). The bias runs toward an apparent speed-up.
 

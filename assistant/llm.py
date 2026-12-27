@@ -33,6 +33,7 @@ Env knobs:
                           tokens consume ALERTMIND_MAX_TOKENS.
 """
 import contextvars
+import ipaddress
 import os
 import json
 import math
@@ -242,12 +243,28 @@ def environment_url(provider: str) -> str:
 
 def base_url(provider: str) -> str:
     """The Base URL in use. The app always sets one, the others use the environment."""
-    url = TYPED.get().get(provider)
-    if not url and provider == "ollama" and "OLLAMA_BASE_URL" not in os.environ:
-        # Older .env files name the Ollama server here. Only batch runs and preflight.py still
-        # accept that, and only as an address: an Ollama key does not belong to it.
-        url = os.environ.get("OPENAI_BASE_URL", "").strip()
-    return url or environment_url(provider)
+    return TYPED.get().get(provider) or environment_url(provider)
+
+
+def is_loopback(url: str) -> bool:
+    """True only for localhost and loopback IP addresses (127.x.x.x, ::1). Other names may lead elsewhere."""
+    try:
+        host = urlparse(url).hostname or ""
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def request_options(url: str) -> dict:
+    """For every request: it goes to this address only, with no other credential than the given one."""
+    options = {
+        "allow_redirects": False,
+        "auth": lambda request: request,  # Without this, a .netrc file can replace the API key.
+    }
+    if is_loopback(url):
+        # None overrides the proxies of the environment and of the system settings.
+        options["proxies"] = {"http": None, "https": None, "all": None}
+    return options
 
 
 def api_key(provider: str, url: str):
@@ -300,7 +317,7 @@ def _post(url, headers, payload):
     timeout = _timeout_seconds()
     for attempt in range(retries + 1):
         try:
-            r = requests.post(url, headers=headers, json=payload, timeout=timeout)
+            r = requests.post(url, headers=headers, json=payload, timeout=timeout, **request_options(url))
         except requests.exceptions.Timeout:
             raise RuntimeError(
                 f"LLM call timed out after {timeout}s. The model is likely too large/slow "
@@ -314,6 +331,12 @@ def _post(url, headers, payload):
             raise RuntimeError(f"The request to {url} failed ({error_names(e)}).")
         if r.status_code in _RETRYABLE and attempt < retries:
             time.sleep(delay); delay *= 2; continue
+        if r.status_code in range(300, 400):
+            target = origin(r.headers.get("location", "")) or "another address"
+            raise RuntimeError(
+                f"HTTP {r.status_code} for {url}: the server redirects to {target}. Redirects are not "
+                "followed, because nobody chose that address for the alerts. If it is right, set it "
+                "as the Base URL.")
         if not r.ok:
             model = payload.get("model", "(unknown)")
             raise RuntimeError(

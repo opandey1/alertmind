@@ -325,12 +325,12 @@ class ConnectionTests(unittest.TestCase):
 
     def sent(self, app, button="🤖 Triage with assistant"):
         """Click, and return every (address, credential) that would leave the app."""
-        with patch("llm.requests.post", side_effect=OSError("offline")) as post:
+        with patch("requests.adapters.HTTPAdapter.send", side_effect=OSError("offline")) as send:
             click(app, button)
         self.assertEqual(len(app.exception), 0)
-        headers = [call.kwargs["headers"] for call in post.call_args_list]
-        return [(call.args[0].removesuffix("/chat/completions"), sent.get("Authorization") or sent["x-api-key"])
-                for call, sent in zip(post.call_args_list, headers)]
+        requests = [call.args[0] for call in send.call_args_list]
+        return [(request.url.removesuffix("/chat/completions"),
+                 request.headers.get("Authorization") or request.headers["x-api-key"]) for request in requests]
 
     def test_a_key_is_only_sent_to_the_address_it_was_given_for(self):
         url, key = (lambda value: ("Base URL", value)), (lambda value: ("OPENAI_API_KEY", value))

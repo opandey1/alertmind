@@ -90,10 +90,9 @@ class PastePipelineTests(unittest.TestCase):
         self.assertIn("_raw_response_omitted", proof)
 
     def test_consent_follows_the_endpoint_that_is_really_called(self):
-        # Outside the app, llm.py lets Ollama fall back to OPENAI_BASE_URL. The consent check must do
-        # the same, and only for Ollama.
         external, local = "https://external.example/v1", "http://127.0.0.1:11434/v1"
-        for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, True),
+        for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, False),
+                              ({"OLLAMA_BASE_URL": external}, True),
                               ({"OPENAI_BASE_URL": external, "OLLAMA_BASE_URL": local}, False)):
             with self.subTest(urls=urls), patch.dict(os.environ, urls):
                 for name in {"OPENAI_BASE_URL", "OLLAMA_BASE_URL"} - set(urls):

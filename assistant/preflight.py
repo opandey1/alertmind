@@ -94,7 +94,7 @@ def main():
         t0 = time.time()
         try:
             h = {"Authorization": f"Bearer {key}"} if key else {}
-            r = requests.get(url, headers=h, timeout=args.timeout)
+            r = requests.get(url, headers=h, timeout=args.timeout, **llm.request_options(url))
             dt = time.time() - t0
             print(f"      -> HTTP {r.status_code} in {dt:.1f}s")
             if r.status_code == 200:

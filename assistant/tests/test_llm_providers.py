@@ -278,27 +278,6 @@ class ProviderPayloadTests(unittest.TestCase):
             llm.call_llm_meta("openai", "system", "user", "m")
         post.assert_not_called()
 
-    def test_an_older_configuration_moves_a_batch_run_but_no_ollama_key(self) -> None:
-        """Without OLLAMA_BASE_URL, OPENAI_BASE_URL may name the Ollama server. No Ollama key belongs to it."""
-        older, own, local = "https://older.example/v1", "https://own.example/v1", "http://localhost:11434/v1"
-        for value, address, key in ((None, older, None), (own, own, "start-ollama"),
-                                    ("", local, "start-ollama"), (" ", local, "start-ollama")):
-            with self.subTest(OLLAMA_BASE_URL=value), \
-                    patch.dict(os.environ, {"OPENAI_BASE_URL": f" {older} ", "OLLAMA_API_KEY": "start-ollama"}), \
-                    patch.object(sys, "argv", ["preflight.py", "--provider", "ollama", "--model", "m"]), \
-                    patch.object(llm.requests, "get", return_value=Mock(status_code=404, text="")) as get, \
-                    patch.object(llm.requests, "post", side_effect=OSError) as post, \
-                    contextlib.redirect_stdout(io.StringIO()) as printed:
-                os.environ.pop("OLLAMA_BASE_URL", None)
-                if value is not None:
-                    os.environ["OLLAMA_BASE_URL"] = value
-                preflight.main()
-                self.assertEqual([get.call_args.args[0], post.call_args.args[0]],
-                                 [address + "/models", address + "/chat/completions"])
-                self.assertEqual([call.call_args.kwargs["headers"].get("Authorization") for call in (get, post)],
-                                 [key and f"Bearer {key}", f"Bearer {key or 'ollama'}"])
-                self.assertIn("OLLAMA_API_KEY: " + ("set" if key else "not required"), printed.getvalue())
-
     def test_an_empty_openai_address_counts_as_not_set(self) -> None:
         for value in ("", " "):
             with self.subTest(value=value), patch.dict(os.environ, {"OPENAI_BASE_URL": value}):
@@ -479,7 +458,7 @@ class TimeoutOverrideTests(unittest.TestCase):
     def test_timeout_override_is_passed_to_post_and_restored(self) -> None:
         captured = {}
 
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_post(url, headers=None, json=None, timeout=None, **options):
             captured["timeout"] = timeout
             return completion_response()
 
@@ -506,7 +485,7 @@ class TimeoutOverrideTests(unittest.TestCase):
     def test_timeout_environment_is_read_for_each_call(self) -> None:
         captured = []
 
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_post(url, headers=None, json=None, timeout=None, **options):
             captured.append(timeout)
             return completion_response()
 
