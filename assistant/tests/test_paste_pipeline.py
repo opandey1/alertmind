@@ -112,7 +112,7 @@ class PastePipelineTests(unittest.TestCase):
             for provider in ("ollama", "openai"):
                 with self.subTest(base=base, provider=provider), \
                         patch.dict(os.environ, {f"{provider.upper()}_BASE_URL": base, "OPENAI_API_KEY": "k"}), \
-                        patch("llm.requests.post", side_effect=error):
+                        patch("requests.adapters.HTTPAdapter.send", side_effect=error):
                     result = pc.run_paste_pipeline("{}", provider=provider, model="m", consent=True)
                     self.assertEqual(result["call_status"], "error")
                     for record in (result, pc.build_proof_markdown(result), build_adhoc_audit_record(result)):

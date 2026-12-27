@@ -341,13 +341,13 @@ An alert must not reach an address that nobody chose. The reviews of the UI bran
 
 | # | Defect | Fix |
 |---|---|---|
-| 19 | The client followed redirects. With HTTP 307 and 308 the next server got the alert, and for Anthropic the API key too. Its answer counted as the model's answer. | No redirect is followed. The call fails, and the error names the new server. |
-| 20 | If the environment or the system settings named a proxy, an alert for `localhost` went to that proxy, with the key and without consent. | No proxy is used for this computer. Hosted addresses still use it. |
+| 19 | The client followed redirects. With HTTP 307 and 308 the next server got the alert, and for Anthropic the API key too. Its answer counted as the model's answer. | No redirect is followed. The call fails, and the error names the new server. `preflight.py` fails too, and does not print the page of the redirect. |
+| 20 | If the environment or the system settings named a proxy, an alert for `localhost` went to that proxy, with the key and without consent. | No proxy is looked up for this computer, not even one that is named for this host only. Hosted addresses still use theirs. |
 | 21 | Batch runs and `preflight.py` used `OPENAI_BASE_URL` for Ollama if `OLLAMA_BASE_URL` was not set. After the hosted example of the main README, a run with Ollama sent all alerts to the hosted server. | Ollama uses `OLLAMA_BASE_URL` or localhost, in every path. `runner.py` prints the address first. Older configurations have to move the address of their Ollama server to `OLLAMA_BASE_URL`. |
 | 22 | `localhost.`, `127.0.0.1.` and similar spellings needed no consent, although DNS can decide where they lead. | Only `localhost` and loopback IP addresses (`127.x.x.x`, `::1`) count as this computer. |
 | 23 | A `.netrc` file with an entry for the server, or a `default` entry, replaced the API key with its own login and password. | The given key is the one that is sent. |
 
-`request_options()` in `llm.py` sets these rules for every request. The consent check and the proxy rule use the same function, `is_loopback()`. Tests: `tests/test_egress.py`, at the adapter of the HTTP library.
+`send()` in `llm.py` is the only way out for a request, and it sets these rules. The consent check and the proxy rule use the same function, `is_loopback()`. Tests: `tests/test_egress.py`. They let the HTTP library work up to the point where it would connect, and once with real servers on this computer.
 
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)
 

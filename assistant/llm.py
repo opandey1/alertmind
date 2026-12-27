@@ -255,16 +255,28 @@ def is_loopback(url: str) -> bool:
         return False
 
 
-def request_options(url: str) -> dict:
-    """For every request: it goes to this address only, with no other credential than the given one."""
-    options = {
-        "allow_redirects": False,
-        "auth": lambda request: request,  # Without this, a .netrc file can replace the API key.
-    }
-    if is_loopback(url):
-        # None overrides the proxies of the environment and of the system settings.
-        options["proxies"] = {"http": None, "https": None, "all": None}
-    return options
+class RedirectRefused(RuntimeError):
+    """The server redirects. Nobody chose the new address, so nothing is sent there."""
+
+
+def send(method: str, url: str, **options):
+    """The only way out: one request, to this address, with no other credential than the given one."""
+    with requests.Session() as session:
+        if is_loopback(url):
+            # No search for a proxy, neither in the environment nor in the system settings. This
+            # also ignores the CA bundle of the environment, so it is set here.
+            session.trust_env = False
+            session.verify = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or True
+        # Without an auth of its own, a .netrc file can replace the API key.
+        r = session.request(method, url, allow_redirects=False, auth=lambda request: request, **options)
+    if r.status_code in range(300, 400):
+        # The path, the query and the page can hold secrets. Only scheme, host and port are named.
+        target = origin(r.headers.get("location", "")) or "another address"
+        raise RedirectRefused(
+            f"HTTP {r.status_code} for {url}: the server redirects to {target}. Redirects are not "
+            "followed, because nobody chose that address for the alerts. If it is right, set it "
+            "as the Base URL.")
+    return r
 
 
 def api_key(provider: str, url: str):
@@ -317,7 +329,9 @@ def _post(url, headers, payload):
     timeout = _timeout_seconds()
     for attempt in range(retries + 1):
         try:
-            r = requests.post(url, headers=headers, json=payload, timeout=timeout, **request_options(url))
+            r = send("POST", url, headers=headers, json=payload, timeout=timeout)
+        except RedirectRefused:
+            raise
         except requests.exceptions.Timeout:
             raise RuntimeError(
                 f"LLM call timed out after {timeout}s. The model is likely too large/slow "
@@ -331,12 +345,6 @@ def _post(url, headers, payload):
             raise RuntimeError(f"The request to {url} failed ({error_names(e)}).")
         if r.status_code in _RETRYABLE and attempt < retries:
             time.sleep(delay); delay *= 2; continue
-        if r.status_code in range(300, 400):
-            target = origin(r.headers.get("location", "")) or "another address"
-            raise RuntimeError(
-                f"HTTP {r.status_code} for {url}: the server redirects to {target}. Redirects are not "
-                "followed, because nobody chose that address for the alerts. If it is right, set it "
-                "as the Base URL.")
         if not r.ok:
             model = payload.get("model", "(unknown)")
             raise RuntimeError(

@@ -94,7 +94,7 @@ def main():
         t0 = time.time()
         try:
             h = {"Authorization": f"Bearer {key}"} if key else {}
-            r = requests.get(url, headers=h, timeout=args.timeout, **llm.request_options(url))
+            r = llm.send("GET", url, headers=h, timeout=args.timeout)
             dt = time.time() - t0
             print(f"      -> HTTP {r.status_code} in {dt:.1f}s")
             if r.status_code == 200:
@@ -113,6 +113,9 @@ def main():
                 print("      -> AUTH failed: the API key is missing/invalid for this endpoint.")
             else:
                 print(f"      -> body: {r.text[:200]}")
+        except llm.RedirectRefused as e:
+            print(f"      -> {e}")
+            return 1
         except requests.exceptions.Timeout:
             print(f"      -> TIMEOUT after {args.timeout}s. The endpoint is not answering.")
             print("         Likely: wrong base URL, or egress blocked by a firewall/proxy/VPN.")
