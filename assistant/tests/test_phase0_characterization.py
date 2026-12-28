@@ -83,6 +83,7 @@ class Phase0CharacterizationTests(unittest.TestCase):
             get_system_prompt("baseline"),
             result["redacted_user_message"],
             "mock",
+            consent=False,
         )
 
     def test_evaluation_pipeline_calls_provider_with_label_reduced_object(self):
@@ -116,6 +117,7 @@ class Phase0CharacterizationTests(unittest.TestCase):
             get_system_prompt("baseline"),
             result["redacted_user_message"],
             "mock",
+            consent=False,
         )
 
     def test_boundary_gate_blocks_even_if_visibility_scan_misses(self):
@@ -167,7 +169,9 @@ class Phase0CharacterizationTests(unittest.TestCase):
                 pc.provider_endpoint("anthropic"), "https://api.anthropic.com/v1"
             )
             self.assertFalse(pc.requires_egress_consent("mock"))
-            self.assertFalse(pc.requires_egress_consent("ollama"))
+            for confirms in (True, False):  # Since 28 December 2026 a local Ollama has to confirm that it stays local.
+                with patch.object(pc, "stays_local", return_value=confirms):
+                    self.assertEqual(pc.requires_egress_consent("ollama"), not confirms)
             self.assertTrue(pc.requires_egress_consent("openai"))
             self.assertTrue(pc.requires_egress_consent("anthropic"))
 

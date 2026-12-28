@@ -10,7 +10,8 @@ Guarantees:
   * raw values matching the tested secret classes never appear (the trace uses
     masks and an optional keyed fingerprint; model-bound text is post-redaction);
   * a literal <ALERT_DATA> delimiter in model-bound data BLOCKS the call;
-  * hosted providers require explicit data-egress consent before any call.
+  * without explicit data-egress consent, an alert goes only to a server on this
+    computer that confirms that its cloud functions are off.
 
 This module has no Streamlit dependency, so the whole pipeline is unit-testable.
 """
@@ -20,7 +21,7 @@ import re
 
 import injection
 from audit import short_sha
-from llm import base_url, call_llm_meta, display_endpoint, is_loopback, parse_response
+from llm import base_url, call_llm_meta, display_endpoint, parse_response, stays_local
 from prompts import build_user_prompt, get_system_prompt
 from redact import redact_alert_with_trace
 from schema import validate_output
@@ -39,10 +40,8 @@ def provider_endpoint(provider: str) -> str:
 
 
 def requires_egress_consent(provider: str, endpoint: str = "") -> bool:
-    """Fail closed: only mock and this computer skip consent. llm.py calls the latter without a proxy."""
-    if provider == "mock":
-        return False
-    return not is_loopback(endpoint or provider_endpoint(provider))
+    """Fail closed: only mock and a server that confirms that the alert stays here skip consent."""
+    return provider != "mock" and not stays_local(endpoint or provider_endpoint(provider))
 
 
 def consent_context_hash(raw_text: str, provider: str, model: str) -> str:
@@ -153,7 +152,7 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
         result["call_status"] = "blocked_boundary"
         return result  # documented boundary-breaking payload is never transmitted
 
-    if requires_egress_consent(provider, endpoint) and not consent:
+    if result["config"]["egress_consent_required"] and not consent:
         result["call_status"] = "blocked_consent"
         return result
 
@@ -162,7 +161,7 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
         return result
 
     try:
-        raw, meta = call_llm_meta(provider, system, user_msg, model)
+        raw, meta = call_llm_meta(provider, system, user_msg, model, consent=consent)
         result["call_meta"] = meta or {}
         result["call_status"] = "ok"
         parsed = parse_response(raw)

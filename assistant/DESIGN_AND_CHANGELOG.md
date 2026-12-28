@@ -113,7 +113,10 @@ python runner.py --provider {mock,anthropic,openai,ollama}
                  --prompt {baseline,benign_aware}
                  --corpus CORPUS  --timing-log TIMING_LOG
                  --outdir OUTDIR  --limit N
+                 --consent BASE_URL
 ```
+
+Every address needs `--consent`, except a model server on this computer that confirms that its cloud functions are off. It must name the Base URL in use, because that comes from the environment.
 
 Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provider>_<view>_<prompt>`.
 
@@ -125,6 +128,7 @@ Outputs land in `outputs/runs/<run_id>/` where `run_id = <UTC timestamp>_<provid
 | `OPENAI_API_KEY` | — | OpenAI or compatible hosted-endpoint key |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama API root. `OPENAI_BASE_URL` has no effect on Ollama. |
 | `OLLAMA_API_KEY` | `ollama` | Optional; local Ollama ignores it |
+| `OLLAMA_NO_CLOUD` | — | Not read by the assistant. Set it to `1` for the Ollama server (0.16.2 or later). Without it, a local Ollama needs consent (§7, defect 24). |
 | `ANTHROPIC_API_KEY` | — | Anthropic |
 | `ALERTMIND_LLM_TIMEOUT` | `300` | Per-call timeout (s) |
 | `ALERTMIND_MAX_TOKENS` | `1024` | Response cap |
@@ -349,6 +353,22 @@ An alert must not reach an address that nobody chose. The reviews of the UI bran
 
 `send()` in `llm.py` is the only way out for a request, and it sets these rules. The consent check and the proxy rule use the same function, `is_loopback()`. Tests: `tests/test_egress.py`. They let the HTTP library work up to the point where it would connect, and once with real servers on this computer.
 
+### Cloud check — 28 December 2026
+
+A model server on this computer can pass an alert on. This was reproduced with the real server of Ollama 0.40.26, built from its source, and a second local server in the role of ollama.com.
+
+| # | Defect | Fix |
+|---|---|---|
+| 24 | A local Ollama ran its cloud models at ollama.com, and no path asked for consent. A model that is created from a cloud model can have any name, so the name does not show it. For hosted providers, too, only Paste & inspect asked. | Without consent an alert goes only to a server on this computer that confirms that its cloud functions are off. Everything else needs consent, in every tab, and as `--consent` in `runner.py`. |
+
+- **The question.** `GET /api/status` at the same scheme, host and port, without a key and without an alert. Ollama answers it since version 0.16.2. With `OLLAMA_NO_CLOUD=1` it says `cloud.disabled: true` and refuses its cloud models. Only this literal `true` counts. An older version, another program, an error or a redirect counts as no.
+- **One place.** `send()` in `llm.py` asks before every alert, also before a repeated attempt, and sends the alert on the same connection if the server keeps it open. A new path that forgets the consent is refused. `preflight.py` sends no alert, so it needs none. It prints the option that a batch run needs.
+- **What consent is bound to.** In the app: input, view, provider, model and address. In `runner.py`: the address, because the command line already names the rest. The batch audit log records it as `egress_consent` in `request_config`.
+- **When the app asks.** At the click, not while the page is drawn, because an earlier answer could be out of date.
+- **Limits.** The answer is no proof. A tunnel to an Ollama on another computer passes the check, and so does any program that gives the same answer.
+
+Tests: `tests/test_egress.py`, `tests/test_app_ui.py`, `tests/test_paste_pipeline.py`.
+
 ### Post-evaluation UI enhancement — "Paste & inspect an alert" (local MVP)
 
 A local, single-user Streamlit tab that runs synthetic or approved telemetry through the same redaction/view/prompt/model/schema pipeline as batch triage. Scope and honesty constraints:
@@ -358,7 +378,7 @@ A local, single-user Streamlit tab that runs synthetic or approved telemetry thr
 - **Historical runs are not changed.** Ad-hoc results are excluded from the frozen 20-alert benchmark; a pasted reference label is exploratory only.
 - **Live results establish behaviour only for the submitted sample and current code version.**
 - **Raw input and tested secret values are not stored** in results, proof downloads or audit records. Sensitive-key values are removed regardless of JSON type; trace evidence is masked and uses an optional keyed HMAC fingerprint rather than an unsalted secret digest. This remains a tested-classes claim, not universal secret detection.
-- **Consent and Streamlit state are input-bound.** Non-loopback endpoints require consent tied to the current input/provider/model/endpoint; changing input clears the previous result, draft and consent. Stale configurations disable proof/audit actions.
+- **Consent and Streamlit state are input-bound.** Consent is tied to the current input/view/provider/model/endpoint; changing input clears the previous result, draft and consent. Stale configurations disable proof/audit actions.
 - **Blocked/not-called requests are not reported as schema-valid.** Audit records carry `call_status`, and `schema_valid` remains `null` until validation actually occurs.
 - **RBAC, Wazuh live-alert integration, multi-user deployment and the paired counterfactual A/B diagnostic remain deferred** (documented target state, not implemented).
 - New modules `paste_core.py`, `paste_tab.py`, `injection.py`, `samples.py`, `audit.py`, `ui_helpers.py`; `redact_alert_with_trace()` delegates to the same recursion as `redact_alert()`. Five new test files, including Streamlit `AppTest` rerun-state coverage; existing redaction/injection/views/provider tests remain green.
@@ -429,7 +449,7 @@ The review judged the architecture distinction-level and faulted **measurement v
 - **Self-generation bias** — the analyst built the attacks and knows the answers; the unassisted 20/20 accuracy ceiling is optimistic.
 - **Small-model reliability** — an earlier llama3.1 run and retained Qwen pilots exposed malformed/truncated-output risk; the accepted operational and strict pairs are 40/40 valid for all three models, with Qwen using structured output plus the unchanged runtime validator.
 - **Redaction is risk-reduction, not a guarantee** (§3.1).
-- **Egress control ends at the model server.** An alert goes only to the configured address (§7, defects 19 to 23). The assistant cannot see what that server does with it. A local Ollama runs its cloud models, such as `gemma4:cloud`, at ollama.com, and the Paste tab does not ask for consent then. Before live alerts are connected, Ollama needs `OLLAMA_NO_CLOUD=1`, or cloud models need consent. Until then, paste only synthetic or approved telemetry.
+- **Egress control ends at the model server.** An alert goes only to the configured address (§7, defects 19 to 23). The assistant cannot see what that server does with it. It relies on consent, or on the server's own answer that its cloud functions are off (defect 24). That answer is no proof: a tunnel to an Ollama on another computer gives it too.
 - **Small n (20), single environment, one accepted pair per comparison model** — results are directional, not statistically powered. Three models were measured: `llama3.1:8b` (local, `temperature=0`; historical pair byte-identical), `qwen3:8b` (local, explicit sampling config and seed, but candidate/final outputs differed), and `gpt-5.5-2026-04-23` (hosted, pinned snapshot, stochastic vendor-default reasoning effort).
 - **Learning effect** — the assisted pass is a second exposure to the same corpus; a washout and randomised order mitigate but do **not** eliminate it (no counterbalanced crossover was run). The bias runs toward an apparent speed-up.
 

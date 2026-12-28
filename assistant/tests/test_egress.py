@@ -35,8 +35,14 @@ LOCAL, OWN, HOSTED = "http://localhost:11434/v1", "https://ollama.example/v1", "
 PROXY = "proxy.example:8080"
 ENDPOINTS = {"ollama": f"{LOCAL}/chat/completions", "openai": "https://api.openai.com/v1/chat/completions",
              "anthropic": "https://api.anthropic.com/v1/messages"}
-PONG = json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "pong"}}], "data": []}).encode()
+QUESTION = "http://localhost:11434/api/status"  # Are the cloud functions off?
+CONFIRMED = {"cloud": {"disabled": True, "source": "env"}}
+# A good answer to every request: a completion, the model list and the question.
+PONG = json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "pong"}}], "data": [],
+                   **CONFIRMED}).encode()
 PREFLIGHT = "--provider", "ollama", "--model", "m"
+CORPUS, TIMING = (str(ROOT.parent / "measurement" / name) for name in ("alert-corpus.json", "timing-log.csv"))
+BATCH = "--model", "m", "--corpus", CORPUS, "--timing-log", TIMING
 
 
 @contextlib.contextmanager
@@ -72,6 +78,12 @@ def run(script, *arguments):
     return code, printed.getvalue()
 
 
+def records(folder):
+    """The audit log of the batch run in this folder."""
+    log = next(Path(folder).rglob("audit-log.jsonl")).read_text(encoding="utf-8")
+    return [json.loads(line) for line in log.splitlines()]
+
+
 def proxy_settings(address):
     """Every way to name a proxy for this address: for all servers or its host only, in variables or in the system."""
     parts = urlsplit(address)
@@ -82,13 +94,15 @@ def proxy_settings(address):
 
 
 class Listener(ThreadingHTTPServer):
-    """A real server on this computer that notes every request."""
+    """A real server on this computer that notes every request and the client's port, one for each connection."""
 
     def __init__(self, name, got):
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # As Ollama: the connection stays open.
+
             def do_GET(self):
                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                got.append((name, self.command))
+                got.append((name, self.command, self.client_address[1]))
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(PONG)))
                 self.end_headers()
@@ -113,9 +127,9 @@ class EgressTests(unittest.TestCase):
             if name.lower().endswith("_proxy") or name.endswith(("_BASE_URL", "_CA_BUNDLE")) or name == "NETRC":
                 del os.environ[name]
 
-    def failure(self, provider="ollama"):
+    def failure(self, provider="ollama", consent=True):
         with self.assertRaises(llm.ProviderError) as caught:
-            llm.call_llm_meta(provider, "system", "alert text", "m")
+            llm.call_llm_meta(provider, "system", "alert text", "m", consent=consent)
         return str(caught.exception)
 
     def test_no_redirect_is_followed(self):
@@ -151,13 +165,15 @@ class EgressTests(unittest.TestCase):
                 ("http://127.0.0.09:11434/v1", None), ("http://127.1:11434/v1", None),
                 ("http://localhost.example/v1", None), ("http://not-localhost/v1", None), ("http://0.0.0.0/v1", None),
                 ("http://192.168.1.5:11434/v1", None), (HOSTED, None)):
-            self.assertEqual(paste_core.requires_egress_consent("ollama", address), own is None, address)
+            with wire(page=PONG) as sent:
+                self.assertEqual(paste_core.requires_egress_consent("ollama", address), own is None, address)
+            self.assertEqual([request.peer for request in sent], [own] if own else [])  # No other server is asked.
             for source, setting in proxy_settings(address):
                 with self.subTest(address=address, source=source), setting, wire(page=PONG) as sent, \
                         patch.dict(os.environ, {"OLLAMA_BASE_URL": address}):
                     self.assertEqual(run(preflight, *PREFLIGHT)[0], 0)
                     self.assertEqual([(request.method, request.peer) for request in sent],
-                                     [("GET", own or PROXY), ("POST", own or PROXY)])
+                                     [("GET", own or PROXY), ("POST", own or PROXY)] + [("GET", own)] * bool(own))
 
     def test_a_real_proxy_gets_nothing_that_is_meant_for_this_computer(self):
         got = []
@@ -169,9 +185,9 @@ class EgressTests(unittest.TestCase):
             os.environ[f"{key}_proxy"] = f"http://127.0.0.1:{proxy.server_port}"
         os.environ["OLLAMA_BASE_URL"] = f"http://127.0.0.1:{model.server_port}/v1"
         requests.get("http://hosted.invalid/")
-        self.assertEqual(got, [("proxy", "GET")])  # The library does use this proxy.
+        self.assertEqual([entry[:2] for entry in got], [("proxy", "GET")])  # The library does use this proxy.
         self.assertEqual(run(preflight, *PREFLIGHT)[0], 0)
-        self.assertEqual(got[1:], [("model", "GET"), ("model", "POST")])
+        self.assertEqual([entry[:2] for entry in got[1:]], [("model", "GET"), ("model", "POST"), ("model", "GET")])
 
     def test_the_ca_bundle_of_the_environment_counts_for_every_address(self):
         """A session that ignores proxies would ignore it too. Until it connects, any existing file will do."""
@@ -212,33 +228,150 @@ class EgressTests(unittest.TestCase):
                     self.assertNotIn(text, printed)
 
     def test_a_paste_without_consent_reaches_only_this_computer(self):
-        with patch.dict(os.environ, {"http://localhost_proxy": f"http://{PROXY}"}), wire(308, HOSTED) as sent:
+        with patch.dict(os.environ, {"http://localhost_proxy": f"http://{PROXY}"}), \
+                wire(308, HOSTED, only="POST") as sent:
             result = paste_core.run_paste_pipeline('{"cmd": "x"}', provider="ollama", model="m", consent=False)
-        self.assertEqual([(request.url, request.peer) for request in sent], [(ENDPOINTS["ollama"], "localhost:11434")])
+        self.assertEqual([request.url for request in sent], [QUESTION, QUESTION, ENDPOINTS["ollama"]])
+        self.assertEqual({request.peer for request in sent}, {"localhost:11434"})
         self.assertEqual(result["call_status"], "error")
         self.assertIn("the server redirects to https://hosted.example:443.", result["schema_errors"][0])
 
     def test_a_hosted_setup_does_not_move_ollama(self):
         """The examples of the main README in one shell: first the hosted model, then Ollama."""
-        corpus, timing = (str(ROOT.parent / "measurement" / name) for name in ("alert-corpus.json", "timing-log.csv"))
-        alerts = json.loads(Path(corpus).read_text(encoding="utf-8"))["alerts"]
+        alerts = json.loads(Path(CORPUS).read_text(encoding="utf-8"))["alerts"]
         prompts = [build_user_prompt(apply_view(redact_alert(alert), "operational")) for alert in alerts]
         for own, address in ((None, LOCAL), ("", LOCAL), (" ", LOCAL), (OWN, OWN)):
             setup = {"OPENAI_BASE_URL": HOSTED, **({} if own is None else {"OLLAMA_BASE_URL": own})}
             with self.subTest(OLLAMA_BASE_URL=own), patch.dict(os.environ, setup), \
                     tempfile.TemporaryDirectory() as out:
-                with wire() as sent:
-                    _, printed = run(runner, "--provider", "ollama", "--model", "m", "--corpus", corpus,
-                                     "--timing-log", timing, "--outdir", out)
-                self.assertEqual([(request.url, request.credentials) for request in sent],
+                consent = ("--consent", OWN) if address == OWN else ()
+                question = [("GET", QUESTION, None)] * (address == LOCAL)
+                with wire(page=PONG) as sent:
+                    _, printed = run(runner, "--provider", "ollama", *BATCH, "--outdir", out, *consent)
+                alerts = [request for request in sent if request.method == "POST"]
+                self.assertEqual([(request.url, request.credentials) for request in alerts],
                                  [(f"{address}/chat/completions", ("Bearer ollama-key", None))] * 20)
-                self.assertEqual([request.body["messages"][1]["content"] for request in sent], prompts)
+                self.assertEqual([request.body["messages"][1]["content"] for request in alerts], prompts)
+                self.assertEqual(len(sent) - len(alerts), 21 * len(question))  # Before the batch and each alert.
                 self.assertIn(f"base URL: {address}\n", printed)
-                with wire() as sent:
+                with wire(page=PONG) as sent:
                     run(preflight, *PREFLIGHT)
                 self.assertEqual([(request.method, request.url, request.credentials[0]) for request in sent],
                                  [("GET", f"{address}/models", "Bearer ollama-key"),
-                                  ("POST", f"{address}/chat/completions", "Bearer ollama-key")])
+                                  ("POST", f"{address}/chat/completions", "Bearer ollama-key"), *question])
+
+    def test_without_consent_only_a_literal_true_lets_an_alert_out(self):
+        """A local Ollama runs its cloud models at ollama.com. The model's name does not always show it."""
+        others = [{"cloud": {"disabled": value}} for value in (False, "true", 1, None, [True])]
+        others += [{"cloud": True}, {"cloud": []}, {"cloud": None}, {"disabled": True}, {}, [], True, None]
+        yes = json.dumps(CONFIRMED).encode()
+        cases = [(200, yes, True), *((200, json.dumps(other).encode(), False) for other in others),
+                 *((200, page, False) for page in (b"", b"404 page not found", yes[:-1], b"\xff")),
+                 *((status, yes, False) for status in (201, 302, 403, 404, 500, 503))]
+        for provider in ("ollama", "openai"):  # Both can name a server on this computer.
+            os.environ[f"{provider.upper()}_BASE_URL"] = LOCAL
+            for status, page, confirmed in cases:
+                with self.subTest(provider=provider, status=status, page=page), \
+                        wire(status, HOSTED, page, only="GET") as sent:
+                    if confirmed:
+                        llm.call_llm_meta(provider, "system", "alert text", "m")
+                    else:
+                        self.assertIn(f"Nothing was sent to {ENDPOINTS['ollama']}, because",
+                                      self.failure(provider, consent=False))
+                    self.assertEqual([request.url for request in sent],
+                                     [QUESTION] + [ENDPOINTS["ollama"]] * confirmed)
+                    self.assertEqual((sent[0].method, sent[0].body, sent[0].credentials), ("GET", {}, (None, None)))
+                    llm.call_llm_meta(provider, "system", "alert text", "m", consent=True)
+                    self.assertEqual(sent[-1].method, "POST")
+                    self.assertEqual(len(sent), 2 + confirmed)  # With consent, nobody is asked.
+
+    def test_no_answer_is_no_confirmation(self):
+        library = requests.exceptions
+        for error in (library.ConnectionError, library.ReadTimeout, library.SSLError, OSError, ValueError):
+            with self.subTest(error=error.__name__), \
+                    patch("requests.adapters.HTTPAdapter.send", side_effect=error("quotes MARK")) as send:
+                text = self.failure(consent=False)
+                self.assertEqual([call.args[0].url for call in send.call_args_list], [QUESTION])
+                self.assertEqual(send.call_args.kwargs["timeout"], 5)
+                self.assertNotIn("MARK", text)
+
+    def test_another_computer_is_never_asked_and_gets_nothing_without_consent(self):
+        os.environ["OLLAMA_BASE_URL"] = OWN
+        endpoints = {**ENDPOINTS, "ollama": f"{OWN}/chat/completions"}
+        for provider, endpoint in endpoints.items():
+            with self.subTest(provider=provider), wire(page=PONG) as sent:
+                self.assertIn(f"Nothing was sent to {endpoint}, because", self.failure(provider, consent=False))
+                self.assertEqual(sent, [])
+
+    def test_the_record_of_a_call_says_whether_consent_was_given(self):
+        for provider in ENDPOINTS:
+            for consent in (True, False):
+                with self.subTest(provider=provider, consent=consent), wire(500), \
+                        self.assertRaises(llm.ProviderError) as caught:
+                    llm.call_llm_meta(provider, "system", "alert text", "m", consent=consent)
+                self.assertIs(caught.exception.meta["request_config"]["egress_consent"], consent)
+
+    def test_the_server_is_asked_again_before_every_attempt(self):
+        with wire(503, only="POST") as sent, patch("time.sleep"), \
+                patch.dict(os.environ, {"ALERTMIND_LLM_RETRIES": "2"}):
+            self.failure(consent=False)
+        self.assertEqual([request.method for request in sent], ["GET", "POST"] * 3)
+
+    def test_the_alert_takes_the_connection_on_which_the_server_confirmed(self):
+        got = []
+        model = Listener("model", got)
+        self.addCleanup(model.server_close)
+        self.addCleanup(model.shutdown)
+        os.environ["OLLAMA_BASE_URL"] = f"http://127.0.0.1:{model.server_port}/v1"
+        llm.call_llm_meta("ollama", "system", "alert text", "m")
+        (_, first, question), (_, second, alert) = got
+        self.assertEqual((first, second, question), ("GET", "POST", alert))
+
+    def test_a_batch_needs_consent_for_exactly_its_address(self):
+        os.environ["OPENAI_BASE_URL"] = HOSTED
+        for provider, address, consent, sends in (
+                ("ollama", LOCAL, (), 0), ("ollama", LOCAL, ("--consent", HOSTED), 0),
+                ("ollama", LOCAL, ("--consent", LOCAL), 20), ("openai", HOSTED, (), 0),
+                ("openai", HOSTED, ("--consent", "https://hosted.example"), 0),
+                ("openai", HOSTED, ("--consent", f"{HOSTED}/"), 20), ("mock", "local://mock", (), 0)):
+            with self.subTest(provider=provider, consent=consent), tempfile.TemporaryDirectory() as out, \
+                    wire(page=PONG.replace(b"true", b"false")) as sent, \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                arguments = "--provider", provider, *BATCH, "--outdir", out, *consent
+                if sends or provider == "mock":
+                    run(runner, *arguments)
+                    self.assertEqual({row["request_config"].get("egress_consent") for row in records(out)},
+                                     {True if sends else None})
+                else:
+                    with self.assertRaises(SystemExit) as stopped:
+                        run(runner, *arguments)
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn(f"--consent {address}\n", errors.getvalue())
+                    self.assertEqual(os.listdir(out), [])  # A refused run leaves no run directory.
+                self.assertEqual([request.url for request in sent if request.method == "POST"],
+                                 [f"{address}/chat/completions"] * sends)
+
+    def test_a_server_that_stops_confirming_gets_no_further_alert(self):
+        """For example if Ollama is restarted without the setting in the middle of a batch."""
+        with wire(page=PONG) as sent, patch.object(llm, "stays_local", side_effect=[True, True, False]), \
+                tempfile.TemporaryDirectory() as out:
+            run(runner, "--provider", "ollama", *BATCH, "--outdir", out, "--limit", "3")
+            rows = records(out)
+        self.assertEqual([request.method for request in sent], ["GET", "POST", "POST"])
+        self.assertEqual([row["parse_status"] == "error" for row in rows], [False, False, True])
+        self.assertEqual([row["request_config"]["egress_consent"] for row in rows], [False] * 3)
+        self.assertIn("Nothing was sent", rows[2]["raw_response"])
+
+    def test_preflight_says_which_consent_a_batch_needs(self):
+        os.environ["OPENAI_BASE_URL"] = HOSTED
+        for provider, address, confirms in (("ollama", LOCAL, True), ("ollama", LOCAL, False),
+                                            ("openai", HOSTED, True)):
+            page = PONG if confirms else PONG.replace(b"true", b"false")
+            with self.subTest(provider=provider, confirms=confirms), wire(page=page):
+                code, printed = run(preflight, "--provider", provider, "--model", "m")
+                self.assertEqual(code, 0)
+                self.assertIn("Preflight PASSED", printed)
+                self.assertEqual(f"--consent {address}" in printed, (provider, confirms) != ("ollama", True))
 
 
 if __name__ == "__main__":

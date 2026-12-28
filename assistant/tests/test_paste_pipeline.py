@@ -58,11 +58,16 @@ class PastePipelineTests(unittest.TestCase):
                                       consent=False, allow_call=False)
         self.assertEqual(r["call_status"], "blocked_consent")
 
-    def test_loopback_ollama_does_not_require_egress_consent(self):
-        with patch.dict(os.environ, {"OLLAMA_BASE_URL": "http://127.0.0.1:11434/v1"}):
-            r = pc.run_paste_pipeline("{}", provider="ollama", model="local",
-                                      consent=False, allow_call=False)
-        self.assertEqual(r["call_status"], "not_called")
+    def test_loopback_ollama_requires_consent_unless_it_confirms(self):
+        for confirms, consent, status in ((True, False, "not_called"), (False, False, "blocked_consent"),
+                                          (False, True, "not_called")):
+            with self.subTest(confirms=confirms, consent=consent), \
+                    patch.dict(os.environ, {"OLLAMA_BASE_URL": "http://127.0.0.1:11434/v1"}), \
+                    patch("paste_core.stays_local", return_value=confirms):
+                r = pc.run_paste_pipeline("{}", provider="ollama", model="local",
+                                          consent=consent, allow_call=False)
+                self.assertEqual(r["call_status"], status)
+                self.assertEqual(build_adhoc_audit_record(r)["egress_consent_required"], not confirms)
 
     def test_allow_call_false_skips(self):
         r = pc.run_paste_pipeline(json.dumps(PLANTED_SECRETS_ALERT),
@@ -94,7 +99,8 @@ class PastePipelineTests(unittest.TestCase):
         for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, False),
                               ({"OLLAMA_BASE_URL": external}, True),
                               ({"OPENAI_BASE_URL": external, "OLLAMA_BASE_URL": local}, False)):
-            with self.subTest(urls=urls), patch.dict(os.environ, urls):
+            with self.subTest(urls=urls), patch.dict(os.environ, urls), \
+                    patch("paste_core.stays_local", llm.is_loopback):
                 for name in {"OPENAI_BASE_URL", "OLLAMA_BASE_URL"} - set(urls):
                     os.environ.pop(name, None)
                 self.assertEqual(pc.provider_endpoint("ollama"),

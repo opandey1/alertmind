@@ -217,14 +217,14 @@ scan instruction-shaped keys and values
         ▼
 reserved-delimiter boundary gate
         ▼
-hosted-provider egress consent
+egress consent, unless a local model server confirms that its cloud functions are off
         ▼
 one model call → schema validation
         ▼
 DRAFT result + optional sanitised audit save
 ```
 
-Paste & inspect shares the batch path's redaction implementation and model boundary but is not the same pipeline. It adds input limits, a trace, injection visibility, delimiter blocking, hosted-provider consent and explicit one-shot audit persistence. It is operational functionality and is excluded from the frozen benchmark.
+Paste & inspect shares the batch path's redaction implementation and model boundary but is not the same pipeline. It adds input limits, a trace, injection visibility, delimiter blocking and explicit one-shot audit persistence. It is operational functionality and is excluded from the frozen benchmark.
 
 ### 9.3 Shared guardrails
 
@@ -232,6 +232,7 @@ Paste & inspect shares the batch path's redaction implementation and model bound
 - **No tools or action path:** providers return text only.
 - **Prompt boundary:** alert content is placed inside an `ALERT_DATA` untrusted-data block.
 - **Injection handling:** tested instruction-shaped markers are surfaced and reserved delimiter attempts are blocked before a call. Other marked content may still reach and influence the model; general prevention is not claimed.
+- **Egress consent:** without consent no alert goes to a hosted provider, nor to a local model server that does not confirm that its cloud functions are off.
 - **Output validation:** required fields, types, dispositions, confidence values, ATT&CK syntax and summary length are checked.
 - **Auditability:** batch calls write 25-field, non-overwriting records; ad hoc audit saving is explicit and sanitised.
 - **Human decision:** all model output remains a DRAFT for analyst review.
@@ -257,7 +258,7 @@ This connection is a target state only. No report result, live demonstration or 
 - **Snapshots and cleanup:** clean snapshots are taken before controlled validation; the attack runbook includes teardown procedures and distinguishes thin simulations from direct behaviour.
 - **Secrets:** generated credentials and certificates are not committed. Redaction covers tested patterns but cannot guarantee removal of unknown, encoded or unlabelled secrets.
 - **Prompt injection:** detection and containment reduce risk but do not prove semantic resistance. No-tools architecture and analyst review limit machine-level impact.
-- **Hosted egress:** hosted providers receive only redacted synthetic lab data and require explicit consent in Paste & inspect. The assistant follows no redirect, and uses no proxy for a model server on the same computer.
+- **Egress:** hosted providers receive only redacted synthetic lab data, and only with explicit consent, in every tab and in batch runs. A model server on the same computer needs consent too, unless it confirms that its cloud functions are off (Ollama with `OLLAMA_NO_CLOUD=1`). The assistant follows no redirect, and uses no proxy for a model server on the same computer.
 - **Resource management:** VMs are staggered on the constrained host; the SIEM plus one endpoint is the normal operating set.
 - **Recovery:** the Wazuh recovery procedure is documented in `docs/runbooks/wazuh-recovery.md`.
 

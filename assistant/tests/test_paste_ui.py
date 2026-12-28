@@ -99,19 +99,15 @@ class PasteUiStateTests(unittest.TestCase):
         self.app.run(timeout=15)
         _widget(self.app.text_area, "Alert JSON or plain text").set_value('{"a": 1}')
         self.app.run(timeout=15)
-        consent_label = (
-            "I confirm this alert is synthetic or approved for processing by the "
-            "selected external provider."
-        )
-        _widget(self.app.checkbox, consent_label).check()
+        self.app.checkbox(key="paste_consent").check()
         self.app.run(timeout=15)
-        self.assertTrue(_widget(self.app.checkbox, consent_label).value)
+        self.assertTrue(self.app.checkbox(key="paste_consent").value)
 
         _widget(self.app.text_area, "Alert JSON or plain text").set_value(
             '{"different": 2}'
         )
         self.app.run(timeout=15)
-        self.assertFalse(_widget(self.app.checkbox, consent_label).value)
+        self.assertFalse(self.app.checkbox(key="paste_consent").value)
 
 
 if __name__ == "__main__":
