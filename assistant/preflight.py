@@ -134,7 +134,8 @@ def main():
         # GET /models. Without this the banner says 20s while the call waits 300s.
         with llm.timeout_override(args.timeout):
             out, meta = llm.call_llm_meta(
-                args.provider, "Reply with the single word: pong.", "ping", args.model
+                args.provider, "Reply with the single word: pong.", "ping", args.model,
+                consent=True,  # There is no alert in it.
             )
         dt = time.time() - t0
         print(f"      -> OK in {dt:.1f}s | response: {out.strip()[:80]!r}")
@@ -154,7 +155,11 @@ def main():
         per20 = dt * 20
         print(f"Estimated batch of 20 alerts ~ {per20/60:.1f} min "
               f"(responses are longer than 'pong', so treat as a floor).")
-        print("Preflight PASSED — safe to run runner.py.")
+        if llm.stays_local(base):
+            print("Preflight PASSED — safe to run runner.py.")
+        else:
+            print(f"Preflight PASSED, but runner.py needs consent. {llm.why_consent(base)}\n"
+                  f"If alerts may leave your computer, add: --consent {base}")
         return 0
     except Exception as e:
         print(f"      -> FAILED in {time.time()-t0:.1f}s")

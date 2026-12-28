@@ -10,6 +10,9 @@ import json
 
 import streamlit as st
 
+from llm import is_loopback, why_consent
+from paste_core import consent_context_hash, display_endpoint, provider_endpoint, requires_egress_consent
+
 # Lowest level, name, colour. The bands are those of the Wazuh 4.14 Dashboard.
 SEVERITIES = ((15, "Critical", "red"), (12, "High", "red"),
               (7, "Medium", "orange"), (0, "Low", "gray"))
@@ -56,6 +59,42 @@ def show_alert_header(alert: dict):
         _field(columns[2], "Alert time (UTC)",
                str(alert.get("t2_alert_utc") or "")[:19].replace("T", " "))
         _field(columns[3], "Rule", alert.get("rule_id"))
+
+
+def ask_consent(place, clicked: bool, tab: str, subject: str, text: str, provider: str, model: str):
+    """Say in `place` where the alerts go, and ask for consent if they can leave this computer.
+
+    Returns whether consent is given, and whether this click may send. A tick counts only for this
+    text, model and address. Without a tick, a server on this computer is asked at every click.
+    """
+    if provider == "mock":
+        return False, clicked
+    endpoint = provider_endpoint(provider)
+    box, refused, bound_to = f"{tab}_consent", f"{tab}_refused", f"{tab}_consent_context"
+    context = consent_context_hash(text, provider, model)
+    if st.session_state.get(bound_to) != context:
+        st.session_state.update({box: False, refused: False, bound_to: context})
+    consent = st.session_state.get(box, False)
+    if clicked or consent:
+        st.session_state[refused] = not consent and requires_egress_consent(provider, endpoint)
+
+    here = is_loopback(endpoint)
+    with place:
+        if here:
+            st.caption("Model server on this computer. Alerts go straight to it, without a proxy or a redirect. "
+                       "Unless you consent, they go only if it confirms that its cloud functions are off. "
+                       "With your consent, it may pass them on to other providers.")
+            allowed = "any provider that this server uses"
+        else:
+            st.markdown("**External endpoint selected:**")
+            allowed = "processing by the selected external provider"
+        st.text(f"{provider} · model {model} · {display_endpoint(endpoint)}")
+        if st.session_state[refused]:
+            st.warning(f"Not sent. {why_consent(endpoint)} If alerts may leave your computer, tick the box "
+                       "and try again.")
+        if consent or st.session_state[refused] or not here:
+            st.checkbox(f"I confirm {subject} synthetic or approved for {allowed}.", key=box)
+    return consent, clicked and not st.session_state[refused]
 
 
 def show_answer(output: dict, schema_valid, errors: list, config: dict, draft_key: str):

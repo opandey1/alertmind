@@ -22,6 +22,9 @@ Usage:
   python runner.py --provider ollama --model llama3.1:8b --view evaluation
   python runner.py --provider ollama --model qwen3:8b --view evaluation \
       --alert-ids A04,A06,A10,A12,A16,A18
+
+Consent: every address needs --consent <Base URL>, except a model server on this computer
+that confirms that its cloud functions are off (Ollama with OLLAMA_NO_CLOUD=1).
 """
 import argparse
 import csv
@@ -36,7 +39,8 @@ from datetime import datetime, timezone
 from redact import redact_alert
 from views import apply_view
 from prompts import get_system_prompt, build_user_prompt
-from llm import base_url, call_llm_meta, display_endpoint, parse_response
+from llm import base_url, call_llm_meta, display_endpoint, parse_response, why_consent
+from paste_core import requires_egress_consent
 from scoring import score_alert, aggregate
 from schema import validate_output
 
@@ -117,6 +121,8 @@ def main():
         metavar="A04,A06",
         help="diagnostic subset of comma-separated corpus alert IDs; cannot be combined with --limit",
     )
+    ap.add_argument("--consent", default="", metavar="BASE_URL",
+                    help="the Base URL to which the alerts may go, although they can leave this computer")
     args = ap.parse_args()
 
     corpus = json.load(open(args.corpus, encoding="utf-8"))
@@ -126,6 +132,14 @@ def main():
     except ValueError as exc:
         ap.error(str(exc))
     ground = load_ground_truth(args.timing_log)
+
+    endpoint = display_endpoint(base_url(args.provider))
+    print(f"base URL: {endpoint}")
+    # The address comes from the environment, so consent has to name it.
+    consent = args.consent.rstrip("/") == endpoint.rstrip("/")
+    if not consent and requires_egress_consent(args.provider):
+        ap.error(f"nothing was sent. {why_consent(endpoint)} "
+                 f"If alerts may leave your computer, add: --consent {endpoint}")
 
     system = get_system_prompt(args.prompt)
     prompt_version = _sha(system)
@@ -138,7 +152,6 @@ def main():
     os.makedirs(_win_long(run_dir), exist_ok=True)
 
     outputs, score_rows = {}, []
-    print(f"base URL: {display_endpoint(base_url(args.provider))}")  # Before the first alert is sent.
     with open(_win_long(os.path.join(run_dir, "audit-log.jsonl")), "w", encoding="utf-8") as audit:
         for a in alerts:
             aid = a["alert_id"]
@@ -149,7 +162,7 @@ def main():
             t0 = time.time()
             call_meta = {}
             try:
-                raw, call_meta = call_llm_meta(args.provider, system, user, args.model)
+                raw, call_meta = call_llm_meta(args.provider, system, user, args.model, consent=consent)
                 err = None
             except Exception as e:
                 raw, err = json.dumps({"_error": str(e)}), str(e)

@@ -4,6 +4,7 @@ schema visibility, no raw input stored, stale-config detection input."""
 import json, os, re, sys, unittest
 from pathlib import Path
 from unittest.mock import patch
+import requests
 HERE = Path(__file__).resolve().parent
 ROOT = HERE if (HERE / "paste_core.py").exists() else HERE.parent
 sys.path.insert(0, str(ROOT))
@@ -58,11 +59,50 @@ class PastePipelineTests(unittest.TestCase):
                                       consent=False, allow_call=False)
         self.assertEqual(r["call_status"], "blocked_consent")
 
-    def test_loopback_ollama_does_not_require_egress_consent(self):
-        with patch.dict(os.environ, {"OLLAMA_BASE_URL": "http://127.0.0.1:11434/v1"}):
-            r = pc.run_paste_pipeline("{}", provider="ollama", model="local",
-                                      consent=False, allow_call=False)
-        self.assertEqual(r["call_status"], "not_called")
+    def test_loopback_ollama_requires_consent_unless_it_confirms(self):
+        for confirms, consent, status in ((True, False, "not_called"), (False, False, "blocked_consent"),
+                                          (False, True, "not_called")):
+            with self.subTest(confirms=confirms, consent=consent), \
+                    patch.dict(os.environ, {"OLLAMA_BASE_URL": "http://127.0.0.1:11434/v1"}), \
+                    patch("paste_core.stays_local", return_value=confirms):
+                r = pc.run_paste_pipeline("{}", provider="ollama", model="local",
+                                          consent=consent, allow_call=False)
+                self.assertEqual(r["call_status"], status)
+                self.assertEqual(build_adhoc_audit_record(r)["egress_consent_required"], not confirms)
+
+    def test_proof_and_audit_record_the_last_answer_of_the_server(self):
+        """The server can change its answer between the first question and the alert, or between two attempts."""
+        for first, later, sent, status, required, says in (
+                (True, [True], 1, "error", False, "Could not connect"),
+                (True, [False], 0, "blocked_consent", True, "Nothing was sent to"),
+                (True, [True, False], 1, "error", True, "An earlier attempt may have reached this server."),
+                (False, [], 0, "blocked_consent", True, "")):
+            with self.subTest(first=first, later=later), \
+                    patch.dict(os.environ, {"OLLAMA_BASE_URL": "http://127.0.0.1:11434/v1",
+                                            "ALERTMIND_LLM_RETRIES": str(len(later[1:]))}), patch("time.sleep"), \
+                    patch("paste_core.stays_local", return_value=first), \
+                    patch("llm.stays_local", side_effect=later) as asked, \
+                    patch("requests.adapters.HTTPAdapter.send",
+                          side_effect=requests.exceptions.ConnectionError("lost")) as send:
+                result = pc.run_paste_pipeline("{}", provider="ollama", model="m")
+                self.assertEqual((asked.call_count, send.call_count), (len(later), sent))
+                audit = build_adhoc_audit_record(result)
+                self.assertEqual((audit["call_status"], audit["egress_consent_required"]), (status, required))
+                self.assertIn(says, " ".join(audit["schema_errors"]))
+                proof = pc.build_proof_markdown(result)
+                self.assertIn(f'"egress_consent_required": {str(required).lower()}', proof)
+                self.assertIn(f'"call_status": "{status}"', proof)
+
+    def test_a_wrong_answer_of_the_caller_sends_nothing_and_is_corrected(self):
+        for provider, address in (("ollama", "http://127.0.0.1:11434/v1"), ("openai", "https://hosted.example/v1")):
+            with self.subTest(provider=provider), \
+                    patch.dict(os.environ, {f"{provider.upper()}_BASE_URL": address, "OPENAI_API_KEY": "k"}), \
+                    patch("llm.stays_local", return_value=False), \
+                    patch("requests.adapters.HTTPAdapter.send") as send:
+                result = pc.run_paste_pipeline("{}", provider=provider, model="m", consent_required=False)
+                send.assert_not_called()
+                self.assertEqual(result["call_status"], "blocked_consent")
+                self.assertIs(result["config"]["egress_consent_required"], True)
 
     def test_allow_call_false_skips(self):
         r = pc.run_paste_pipeline(json.dumps(PLANTED_SECRETS_ALERT),
@@ -94,7 +134,8 @@ class PastePipelineTests(unittest.TestCase):
         for urls, consent in (({}, False), ({"OPENAI_BASE_URL": external}, False),
                               ({"OLLAMA_BASE_URL": external}, True),
                               ({"OPENAI_BASE_URL": external, "OLLAMA_BASE_URL": local}, False)):
-            with self.subTest(urls=urls), patch.dict(os.environ, urls):
+            with self.subTest(urls=urls), patch.dict(os.environ, urls), \
+                    patch("paste_core.stays_local", llm.is_loopback):
                 for name in {"OPENAI_BASE_URL", "OLLAMA_BASE_URL"} - set(urls):
                     os.environ.pop(name, None)
                 self.assertEqual(pc.provider_endpoint("ollama"),

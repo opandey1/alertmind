@@ -11,7 +11,7 @@ import streamlit as st
 import paste_core as pc
 from audit import ADHOC_LOG, append_jsonl_once, build_adhoc_audit_record
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT
-from ui_helpers import show_answer, without_broken_unicode
+from ui_helpers import ask_consent, show_answer, without_broken_unicode
 
 
 def _discard_result_state(*, clear_reference=False, reset_consent=True):
@@ -58,35 +58,22 @@ def render(*, provider, model, view, prompt_name):
                         "entered BEFORE the call)", key="paste_reference_label")
 
     raw_input = st.session_state.get("paste_input", "")
-    endpoint = pc.provider_endpoint(provider)
-    hosted = pc.requires_egress_consent(provider, endpoint)
-    consent = False
-    if hosted:
-        context = pc.consent_context_hash(raw_input, provider, model)
-        if st.session_state.get("paste_consent_context") != context:
-            st.session_state["paste_consent"] = False
-            st.session_state["paste_consent_context"] = context
-        st.markdown("**External endpoint selected:**")
-        st.text(f"{provider} · model {model} · {pc.display_endpoint(endpoint)}")
-        consent = st.checkbox(
-            "I confirm this alert is synthetic or approved for processing by the "
-            "selected external provider.", key="paste_consent")
-    elif provider == "mock":
+    if provider == "mock":
         st.caption("Mock provider — simulation only, not model-safety evidence.")
-    else:
-        st.caption("Model server on this computer. The alert goes straight to it, without a proxy or a "
-                   "redirect. The app cannot see whether that server passes it on, as Ollama does for "
-                   "its cloud models.")
-        st.text(pc.display_endpoint(endpoint))
+    place = st.container()  # Above the button, but filled when the click is known.
+    clicked = st.button("Run paste & inspect", key="paste_run", type="primary")
+    consent, send = ask_consent(place, clicked, "paste", "this alert is", json.dumps([view, raw_input]),
+                                provider, model)
 
-    if st.button("Run paste & inspect", key="paste_run", type="primary"):
+    if clicked:
         # The consent widget has already been instantiated during this rerun, so
         # retain its value until an input/provider/model change resets it.
         _discard_result_state(clear_reference=False, reset_consent=False)
         try:
             result = pc.run_paste_pipeline(
                 raw_input, provider=provider,
-                model=model, view=view, prompt_name=prompt_name, consent=consent)
+                model=model, view=view, prompt_name=prompt_name, consent=consent,
+                consent_required=None if consent else not send)  # ask_consent() has just asked.
             result["reference_label"] = ref.strip()
             st.session_state["paste_result"] = without_broken_unicode(result)
         except pc.PasteInputError as e:
@@ -108,7 +95,7 @@ def render(*, provider, model, view, prompt_name):
         st.error("Request BLOCKED: a literal <ALERT_DATA> delimiter was found in "
                  "model-bound data. No model call was made.")
     elif status == "blocked_consent":
-        st.warning("Hosted call blocked — data-egress consent not given.")
+        st.warning("No model call was made: the consent is missing.")
     if hits:
         st.warning(f"Injection markers found: {len(hits)}. This alert contains text that looks "
                    "like instructions to the assistant. Check the Injection markers tab "

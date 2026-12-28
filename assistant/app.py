@@ -77,7 +77,7 @@ def keep_typed_key(provider, field):
 
 
 from paste_core import provider_endpoint
-from ui_helpers import show_alert_header, show_answer, without_broken_unicode
+from ui_helpers import ask_consent, show_alert_header, show_answer, without_broken_unicode
 
 
 import paste_tab
@@ -171,10 +171,15 @@ with rendered[0]:
 
     config = {"provider": provider, "model_requested": model, "view": view, "prompt_name": prompt_name,
               "endpoint": display_endpoint(provider_endpoint(provider))}
-    if st.button("🤖 Triage with assistant", type="primary"):
+    prompt = build_user_prompt(viewed)
+    place = st.container()  # Above the button, but filled when the click is known.
+    clicked = st.button("🤖 Triage with assistant", type="primary")
+    consent, send = ask_consent(place, clicked, "triage", "this alert is", json.dumps([view, prompt]),
+                                provider, model)
+    if send:
         with st.spinner("Calling the model …"):
             try:
-                raw = call_llm(provider, system, build_user_prompt(viewed), model)
+                raw = call_llm(provider, system, prompt, model, consent=consent)
                 ok, errors, out = validate_output(parse_response(raw))
             except Exception as e:
                 ok, errors, out = None, [f"{type(e).__name__}: {e}"], {}
@@ -208,13 +213,18 @@ if mode == "Evaluator":
         st.error("⚠️ Evaluator mode reveals ground truth. Do NOT use during an assisted-triage timing run.")
         st.caption("Runs the whole corpus and scores each output vs ground truth with separated "
                    "technique / disposition / consistency metrics.")
-        if st.button("Run batch over corpus"):
+        place = st.container()
+        clicked = st.button("Run batch over corpus")
+        consent, send = ask_consent(place, clicked, "batch", f"these {len(alerts)} alerts are",
+                                    json.dumps([view, alerts]), provider, model)
+        if send:
             ground = load_ground_truth(TIMING)
             rows, prog = [], st.progress(0.0)
             for i, a in enumerate(alerts):
                 viewed_a = apply_view(redact_alert(a), view)
                 try:
-                    out = parse_response(call_llm(provider, system, build_user_prompt(viewed_a), model))
+                    out = parse_response(call_llm(provider, system, build_user_prompt(viewed_a), model,
+                                                  consent=consent))
                     _, _, out = validate_output(out)
                 except Exception as e:
                     out = {"_error": str(e)}

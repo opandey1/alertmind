@@ -39,7 +39,7 @@ import json
 import math
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from urllib.parse import urlparse
 
 from schema import ollama_json_schema
@@ -259,14 +259,66 @@ class RedirectRefused(RuntimeError):
     """The server redirects. Nobody chose the new address, so nothing is sent there."""
 
 
-def send(method: str, url: str, **options):
-    """The only way out: one request, to this address, with no other credential than the given one."""
-    with requests.Session() as session:
-        if is_loopback(url):
-            # No search for a proxy, neither in the environment nor in the system settings. This
-            # also ignores the CA bundle of the environment, so it is set here.
-            session.trust_env = False
-            session.verify = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or True
+class ConsentRequired(RuntimeError):
+    """The alert could leave this computer, and nobody agreed to that. This attempt sent nothing."""
+
+    def __init__(self, url: str, earlier: bool = False):
+        self.earlier = earlier  # The server confirmed before, and an attempt may have reached it.
+        if earlier:
+            what = (f"The alert was not sent again to {url}, because the consent is missing. "
+                    "An earlier attempt may have reached this server.")
+        else:
+            what = f"Nothing was sent to {url}, because the consent is missing."
+        super().__init__(f"{what} {why_consent(url)}")
+
+
+def _session(url: str):
+    session = requests.Session()
+    if is_loopback(url):
+        # No search for a proxy, neither in the environment nor in the system settings. This
+        # also ignores the CA bundle of the environment, so it is set here.
+        session.trust_env = False
+        session.verify = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or True
+    return session
+
+
+def stays_local(url: str, session=None) -> bool:
+    """True only if a server on this computer confirms that its cloud functions are off.
+
+    Ollama runs its cloud models at ollama.com, also under a name of your own. Since version 0.16.2
+    it can switch that off and says so. Only a literal true counts: an older Ollama, another program,
+    an error or a redirect confirms nothing. It is no proof. Any program can give this answer, for
+    example a gateway, or a tunnel to an Ollama on another computer.
+    """
+    here = origin(url)
+    if not here or not is_loopback(here):
+        return False
+    try:
+        with nullcontext(session) if session else _session(here) as session:
+            r = session.get(f"{here}/api/status", allow_redirects=False, timeout=5)
+        return r.status_code == 200 and r.json()["cloud"]["disabled"] is True
+    except Exception:
+        return False
+
+
+def why_consent(url: str) -> str:
+    """The reason to show when alerts for this address need consent."""
+    if not is_loopback(url):
+        return "This address can lead away from your computer."
+    return ("This server does not confirm that its cloud functions are off. It may not be running, or it "
+            "may pass alerts on, as Ollama does for its cloud models. For Ollama 0.16.2 or later, set "
+            "OLLAMA_NO_CLOUD=1 and restart it.")
+
+
+def send(method: str, url: str, *, consent: bool = False, **options):
+    """The only way out: one request, to this address, with no other credential than the given one.
+
+    A POST carries an alert. Without consent, the server first has to confirm that the alert stays
+    on this computer. The alert then takes the same connection, if the server keeps it open.
+    """
+    with _session(url) as session:
+        if method != "GET" and not consent and not stays_local(url, session):
+            raise ConsentRequired(url)
         # Without an auth of its own, a .netrc file can replace the API key.
         r = session.request(method, url, allow_redirects=False, auth=lambda request: request, **options)
     if r.status_code in range(300, 400):
@@ -319,7 +371,7 @@ def _server_error(response) -> str:
         return (response.text or response.reason or "no response body")[:500]
 
 
-def _post(url, headers, payload):
+def _post(url, headers, payload, consent=False):
     """POST with retry/backoff and actionable errors. Returns the response object."""
     if any(re.search(r"^\s|[\r\n]", value) for value in headers.values()):
         # The HTTP library's own error quotes the whole key, and errors reach audit logs.
@@ -329,7 +381,11 @@ def _post(url, headers, payload):
     timeout = _timeout_seconds()
     for attempt in range(retries + 1):
         try:
-            r = send("POST", url, headers=headers, json=payload, timeout=timeout)
+            r = send("POST", url, consent=consent, headers=headers, json=payload, timeout=timeout)
+        except ConsentRequired:
+            if attempt:
+                raise ConsentRequired(url, earlier=True) from None
+            raise
         except RedirectRefused:
             raise
         except requests.exceptions.Timeout:
@@ -355,7 +411,7 @@ def _post(url, headers, payload):
     raise RuntimeError("unreachable")
 
 
-def _mock(system: str, user: str, model: str) -> tuple[str, dict]:
+def _mock(system: str, user: str, model: str, consent: bool = False) -> tuple[str, dict]:
     """
     Deterministic offline response derived from the alert's own fields. NOT a real
     inference. It copies the ATT&CK id from the alert and always answers
@@ -392,7 +448,7 @@ def _mock(system: str, user: str, model: str) -> tuple[str, dict]:
     }), {"model_actual": "mock", "request_config": {"provider": "mock"}}
 
 
-def _anthropic(system: str, user: str, model: str) -> tuple[str, dict]:
+def _anthropic(system: str, user: str, model: str, consent: bool = False) -> tuple[str, dict]:
     url = "https://api.anthropic.com/v1/messages"
     key = api_key("anthropic", url)
     if not key:
@@ -403,12 +459,12 @@ def _anthropic(system: str, user: str, model: str) -> tuple[str, dict]:
     request_config = {"provider": "anthropic", "model_requested": model,
                       "endpoint": url,
                       "token_parameter": "max_tokens", "token_budget": max_tokens,
-                      "temperature": 0}
+                      "temperature": 0, "egress_consent": consent}
     try:
         r = _post(url,
                   {"x-api-key": key, "anthropic-version": "2023-06-01",
                    "content-type": "application/json"},
-                  payload)
+                  payload, consent=consent)
     except Exception as exc:
         raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
     body = r.json()
@@ -555,7 +611,7 @@ def provider_request_info(provider: str, model: str) -> dict:
     raise ValueError(f"provider request info is unavailable for {provider!r}")
 
 
-def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
+def _openai(system: str, user: str, model: str, consent: bool = False) -> tuple[str, dict]:
     info = provider_request_info("openai", model)
     key = api_key("openai", info["url"])
     if not key:
@@ -608,6 +664,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
             "temperature",
             "omitted (unsupported on official OpenAI reasoning models)",
         ),
+        "egress_consent": consent,
     }
 
     try:
@@ -615,6 +672,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
             info["url"],
             {"Authorization": f"Bearer {key}", "content-type": "application/json"},
             payload,
+            consent=consent,
         )
     except Exception as exc:  # timeout / connection / HTTP error
         raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
@@ -630,7 +688,7 @@ def _openai(system: str, user: str, model: str) -> tuple[str, dict]:
     return text, meta
 
 
-def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
+def _ollama(system: str, user: str, model: str, consent: bool = False) -> tuple[str, dict]:
     info = provider_request_info("ollama", model)
     key = api_key("ollama", info["url"]) or "ollama"  # Ollama ignores it.
     # Keep the historical local default at temperature=0 unless a run opts in
@@ -699,12 +757,14 @@ def _ollama(system: str, user: str, model: str) -> tuple[str, dict]:
             ["attack_technique_id.pattern"] if structured_outputs else []
         ),
         "runtime_attack_id_validation": True,
+        "egress_consent": consent,  # False: the server had to confirm before every attempt.
     }
     try:
         response = _post(
             info["url"],
             {"Authorization": f"Bearer {key}", "content-type": "application/json"},
             payload,
+            consent=consent,
         )
     except Exception as exc:
         raise ProviderError(str(exc), meta={"request_config": request_config}) from exc
@@ -726,23 +786,25 @@ _PROVIDERS = {
 }
 
 
-def call_llm_meta(provider: str, system: str, user: str, model: str):
+def call_llm_meta(provider: str, system: str, user: str, model: str, *, consent: bool = False):
     """Return (text, metadata). Metadata carries the effective request config and
     the provider's response metadata (actual model, id, fingerprint, token usage
-    including reasoning tokens) — needed to interpret and reproduce a run."""
+    including reasoning tokens) — needed to interpret and reproduce a run.
+
+    consent: somebody agreed that this text goes to this model at this address."""
     if provider not in _PROVIDERS:
         raise ValueError(f"unknown provider {provider}; choose from {list(_PROVIDERS)}")
     if provider != "mock" and requests is None:
         raise RuntimeError("`requests` is required for non-mock providers (pip install requests)")
-    result = _PROVIDERS[provider](system, user, model)
+    result = _PROVIDERS[provider](system, user, model, consent)
     if isinstance(result, tuple):
         return result
     return result, {}
 
 
-def call_llm(provider: str, system: str, user: str, model: str) -> str:
+def call_llm(provider: str, system: str, user: str, model: str, *, consent: bool = False) -> str:
     """Text-only convenience wrapper (UI, tests, preflight)."""
-    return call_llm_meta(provider, system, user, model)[0]
+    return call_llm_meta(provider, system, user, model, consent=consent)[0]
 
 
 def parse_response(raw: str) -> dict:

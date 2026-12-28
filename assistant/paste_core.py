@@ -10,7 +10,8 @@ Guarantees:
   * raw values matching the tested secret classes never appear (the trace uses
     masks and an optional keyed fingerprint; model-bound text is post-redaction);
   * a literal <ALERT_DATA> delimiter in model-bound data BLOCKS the call;
-  * hosted providers require explicit data-egress consent before any call.
+  * without explicit data-egress consent, an alert goes only to a server on this
+    computer that confirms that its cloud functions are off.
 
 This module has no Streamlit dependency, so the whole pipeline is unit-testable.
 """
@@ -20,7 +21,7 @@ import re
 
 import injection
 from audit import short_sha
-from llm import base_url, call_llm_meta, display_endpoint, is_loopback, parse_response
+from llm import ConsentRequired, base_url, call_llm_meta, display_endpoint, parse_response, stays_local
 from prompts import build_user_prompt, get_system_prompt
 from redact import redact_alert_with_trace
 from schema import validate_output
@@ -39,10 +40,8 @@ def provider_endpoint(provider: str) -> str:
 
 
 def requires_egress_consent(provider: str, endpoint: str = "") -> bool:
-    """Fail closed: only mock and this computer skip consent. llm.py calls the latter without a proxy."""
-    if provider == "mock":
-        return False
-    return not is_loopback(endpoint or provider_endpoint(provider))
+    """Fail closed: only mock and a server that confirms that the alert stays here skip consent."""
+    return provider != "mock" and not stays_local(endpoint or provider_endpoint(provider))
 
 
 def consent_context_hash(raw_text: str, provider: str, model: str) -> str:
@@ -106,17 +105,21 @@ def _check_limits(obj):
 
 
 def run_paste_pipeline(raw_text, *, provider, model, view="operational",
-                       prompt_name="baseline", consent=False, allow_call=True):
+                       prompt_name="baseline", consent=False, allow_call=True, consent_required=None):
     """
     Run the full pipeline and return the result dict. Never raises for pipeline
     outcomes (blocked / no-consent / provider error) — those are recorded as
     status on the result. Raises PasteInputError only for unusable input.
+    A caller that has just asked requires_egress_consent() can pass the answer.
+    llm.py asks again right before the alert, whatever the caller says.
     """
     alert, parse_mode = parse_input(raw_text)
     _check_limits(alert)
 
     system = get_system_prompt(prompt_name)
     endpoint = provider_endpoint(provider)
+    if consent_required is None:
+        consent_required = requires_egress_consent(provider, endpoint)
     result = {
         "result_id": "adhoc-" + short_sha(raw_text + _now()),
         "created_at": _now(),
@@ -126,7 +129,7 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
              "provider": provider, "model_requested": model, "view": view,
              "prompt_name": prompt_name, "system_prompt_hash": short_sha(system),
              "endpoint": display_endpoint(endpoint),
-             "egress_consent_required": requires_egress_consent(provider, endpoint),
+             "egress_consent_required": consent_required,
          },
         "redacted_alert": {}, "model_bound_alert": {}, "redaction_trace": [],
         "injection_hits": [], "boundary_status": "clear",
@@ -153,7 +156,7 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
         result["call_status"] = "blocked_boundary"
         return result  # documented boundary-breaking payload is never transmitted
 
-    if requires_egress_consent(provider, endpoint) and not consent:
+    if consent_required and not consent:
         result["call_status"] = "blocked_consent"
         return result
 
@@ -162,7 +165,7 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
         return result
 
     try:
-        raw, meta = call_llm_meta(provider, system, user_msg, model)
+        raw, meta = call_llm_meta(provider, system, user_msg, model, consent=consent)
         result["call_meta"] = meta or {}
         result["call_status"] = "ok"
         parsed = parse_response(raw)
@@ -176,6 +179,11 @@ def run_paste_pipeline(raw_text, *, provider, model, view="operational",
         meta = getattr(e, "meta", None)
         if isinstance(meta, dict):
             result["call_meta"] = meta
+        if isinstance(e.__cause__, ConsentRequired):
+            # The server had confirmed, but not right before the alert. Its last answer counts.
+            result["config"]["egress_consent_required"] = True
+            if not e.__cause__.earlier:
+                result["call_status"] = "blocked_consent"
     return result
 
 

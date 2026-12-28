@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """What the app shows for a model answer, in every tab (Streamlit AppTest, no live server)."""
+import contextlib
 import csv
 import json
 import os
@@ -17,10 +18,12 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("ALERTMIND_CORPUS", str(PROJECT_ROOT / "measurement" / "alert-corpus.json"))
 os.environ.setdefault("ALERTMIND_TIMING", str(PROJECT_ROOT / "measurement" / "timing-log.csv"))
 
+import requests  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import paste_core  # noqa: E402,F401  (imported so that its model call can be patched)
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT  # noqa: E402
+from views import apply_view  # noqa: E402
 
 DRAFT = "Draft user message (editable)"
 PAYLOAD = "![x](http://127.0.0.1:9/leak.png) [x](http://127.0.0.1:9/leak)"
@@ -57,9 +60,28 @@ def click(app, label):
     return app.run(timeout=30)
 
 
+@contextlib.contextmanager
+def model_server(confirms=True):
+    """No network. A server that says whether its cloud functions are off: always the same, or a list of answers.
+
+    Yields the alerts that reach it."""
+    alerts = []
+
+    def send(adapter, request, **options):
+        if not request.url.endswith("/api/status"):
+            alerts.append(request)
+            raise OSError("offline")
+        off = confirms.pop(0) if isinstance(confirms, list) else confirms
+        answer = requests.Response()
+        answer.status_code, answer._content = 200, json.dumps({"cloud": {"disabled": off}}).encode()
+        return answer
+    with patch("requests.adapters.HTTPAdapter.send", send):
+        yield alerts
+
+
 def triage(reply, app=None):
     """Run the Triage tab with one model reply: a text, or an exception to raise."""
-    with patch("llm.call_llm", side_effect=[reply]):
+    with patch("llm.call_llm", side_effect=[reply]), model_server():
         return click(app or start(), "🤖 Triage with assistant")
 
 
@@ -69,7 +91,7 @@ def paste(reply, alert=PLANTED_SECRETS_ALERT, app=None):
     widget(app.text_area, "Alert JSON or plain text").set_value(json.dumps(alert))
     app.run(timeout=30)
     answer = reply if isinstance(reply, Exception) else (reply, {})
-    with patch("paste_core.call_llm_meta", side_effect=[answer]):
+    with patch("paste_core.call_llm_meta", side_effect=[answer]), model_server():
         return click(app, "Run paste & inspect")
 
 
@@ -152,10 +174,12 @@ class PlainTextTests(unittest.TestCase):
     def test_unusable_base_url_is_refused_and_shown_only_in_its_own_field(self):
         base = f"http://user:PW-IN-URL@127.0.0.1:9/{PAYLOAD}"
         with patch.dict(os.environ), patch("requests.adapters.HTTPAdapter.send") as send:
-            app = click(configure("ollama", Base_URL=base), "🤖 Triage with assistant")
+            app = configure("ollama", Base_URL=base)
             widget(app.text_area, "Alert JSON or plain text").set_value("{}")
-            app.run(timeout=30)
-            click(app, "Run paste & inspect")
+            for button in ("🤖 Triage with assistant", "Run paste & inspect"):
+                click(app, button)
+                app.checkbox[-1].check()
+                click(app, button)
         send.assert_not_called()
         self.assertEqual(shown(app.code).count("OLLAMA_BASE_URL must be a plain http(s) address"), 2)
         for marker in ("PW-IN-URL", "leak.png"):
@@ -324,13 +348,14 @@ class ConnectionTests(unittest.TestCase):
         return app
 
     def sent(self, app, button="🤖 Triage with assistant"):
-        """Click, and return every (address, credential) that would leave the app."""
-        with patch("requests.adapters.HTTPAdapter.send", side_effect=OSError("offline")) as send:
+        """Give every consent, click, and return every (address, credential) that would leave the app with an alert."""
+        for box in app.checkbox:
+            box.check()
+        with model_server() as alerts:
             click(app, button)
         self.assertEqual(len(app.exception), 0)
-        requests = [call.args[0] for call in send.call_args_list]
         return [(request.url.removesuffix("/chat/completions"),
-                 request.headers.get("Authorization") or request.headers["x-api-key"]) for request in requests]
+                 request.headers.get("Authorization") or request.headers["x-api-key"]) for request in alerts]
 
     def test_a_key_is_only_sent_to_the_address_it_was_given_for(self):
         url, key = (lambda value: ("Base URL", value)), (lambda value: ("OPENAI_API_KEY", value))
@@ -391,11 +416,8 @@ class ConnectionTests(unittest.TestCase):
                 widget(app.radio, "Mode").set_value("Evaluator")
                 widget(app.text_area, "Alert JSON or plain text").set_value("{}")
                 app.run(timeout=30)
-                self.assertEqual(self.sent(app, "Run batch over corpus"), [expected] * 20)
                 self.assertEqual(bool(app.checkbox), address != local)
-                if app.checkbox:
-                    self.assertEqual(self.sent(app, "Run paste & inspect"), [])
-                    app.checkbox(key="paste_consent").check()
+                self.assertEqual(self.sent(app, "Run batch over corpus"), [expected] * 20)
                 self.assertEqual(self.sent(app, "Run paste & inspect"), [expected])
 
     def test_a_key_that_arrives_with_a_new_address_is_not_kept(self):
@@ -427,7 +449,6 @@ class ConnectionTests(unittest.TestCase):
                 widget(app.text_area, "Alert JSON or plain text").set_value("{}")
                 app.run(timeout=30)
                 self.assertEqual(set(self.sent(app, "Run batch over corpus")), expected)
-                app.checkbox(key="paste_consent").check()
                 self.assertEqual(set(self.sent(app, "Run paste & inspect")), expected)
 
     def test_an_edit_does_not_reach_a_call_that_is_still_running(self):
@@ -436,6 +457,7 @@ class ConnectionTests(unittest.TestCase):
         widget(app.radio, "Mode").set_value("Evaluator")
         app.run(timeout=30)
         connection = app.session_state["connection"]
+        app.checkbox(key="batch_consent").check()
 
         def edit_during_the_call(*args, **kwargs):
             connection["openai"] = self.A
@@ -477,6 +499,184 @@ class ConnectionTests(unittest.TestCase):
         self.assertIn(self.A, shown(app.text))
 
 
+class ConsentTests(unittest.TestCase):
+    """An alert that could leave this computer needs consent to exactly this alert, model and address."""
+
+    TABS = {"triage": ("🤖 Triage with assistant", 1), "paste": ("Run paste & inspect", 1),
+            "batch": ("Run batch over corpus", 20)}
+
+    def setUp(self):
+        keys = {"OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k", "ALERTMIND_LLM_RETRIES": "0"}
+        environment = patch.dict(os.environ, keys)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("OPENAI_BASE_URL", "OLLAMA_BASE_URL"):
+            os.environ.pop(name, None)
+
+    def open(self, provider):
+        app = configure(provider)
+        widget(app.radio, "Mode").set_value("Evaluator")
+        widget(app.text_area, "Alert JSON or plain text").set_value("{}")
+        return app.run(timeout=30)
+
+    def click(self, app, tab, confirms=False):
+        """Click the button of this tab. Returns the number of alerts that leave the app."""
+        with model_server(confirms) as alerts:
+            click(app, self.TABS[tab][0])
+        self.assertEqual(len(app.exception), 0)
+        return len(alerts)
+
+    def tick(self, app, tab):
+        app.checkbox(key=f"{tab}_consent").check()
+        app.run(timeout=30)
+
+    def test_a_server_that_confirms_gets_the_alerts_without_consent(self):
+        for tab, (_, count) in self.TABS.items():
+            with self.subTest(tab=tab):
+                app = self.open("ollama")
+                self.assertEqual(self.click(app, tab, confirms=True), count)
+                self.assertEqual(len(app.checkbox), 0)
+                self.assertNotIn("Not sent", shown(app.warning))
+
+    def test_a_server_that_does_not_confirm_gets_nothing_without_consent(self):
+        for tab, (_, count) in self.TABS.items():
+            with self.subTest(tab=tab):
+                app = self.open("ollama")
+                self.assertEqual(self.click(app, tab), 0)
+                self.assertEqual([box.key for box in app.checkbox], [f"{tab}_consent"])
+                self.assertIn("Not sent. This server does not confirm", shown(app.warning))
+                self.tick(app, tab)
+                self.assertNotIn("Not sent", shown(app.warning))
+                # With the tick nobody asks the server, so the page may not promise that it confirms.
+                self.assertIn("Unless you consent, they go only if it confirms", shown(app.caption))
+                self.assertIn("With your consent, it may pass them on", shown(app.caption))
+                self.assertNotIn("and only if it confirms", shown(app.caption))
+                self.assertEqual(self.click(app, tab), count)
+
+    def test_a_refused_click_keeps_what_was_typed_in_every_tab(self):
+        app = self.open("ollama")
+        self.assertEqual(self.click(app, "paste", confirms=True), 1)
+        typed = {"Alert JSON or plain text": '{"typed": 1}', "Base URL": "http://127.0.0.1:1/v1", "Model": "typed"}
+        for label, value in typed.items():
+            widget([*app.text_area, *app.text_input], label).set_value(value)
+            app.run(timeout=30)
+        for tab in self.TABS:
+            with self.subTest(tab=tab):
+                self.assertEqual(self.click(app, tab), 0)
+                self.assertIn(f"{tab}_consent", [box.key for box in app.checkbox])
+                for label, value in typed.items():
+                    self.assertEqual(widget([*app.text_area, *app.text_input], label).value, value)
+
+    def test_a_refusal_is_shown_only_for_its_own_model(self):
+        for tab in self.TABS:
+            with self.subTest(tab=tab):
+                app = self.open("ollama")
+                self.click(app, tab)
+                self.assertIn("Not sent", shown(app.warning))
+                widget(app.text_input, "Model").set_value("other")
+                app.run(timeout=30)
+                self.assertNotIn("Not sent", shown(app.warning))
+                self.assertEqual(len(app.checkbox), 0)
+
+    def test_a_server_that_changes_its_answer_gets_nothing(self):
+        for tab in self.TABS:
+            for answers in ([False] + [True] * 30, [True] + [False] * 30):
+                with self.subTest(tab=tab, first_answer=answers[0]):
+                    self.assertEqual(self.click(self.open("ollama"), tab, answers), 0)
+
+    def test_a_click_asks_the_server_once_and_then_before_each_alert(self):
+        for tab, (_, count) in self.TABS.items():
+            with self.subTest(tab=tab):
+                answers = [True] * 30
+                self.assertEqual(self.click(self.open("ollama"), tab, answers), count)
+                self.assertEqual(30 - len(answers), 1 + count)
+
+    def test_after_the_setting_is_changed_no_consent_is_needed(self):
+        for tab, (_, count) in self.TABS.items():
+            with self.subTest(tab=tab):
+                app = self.open("ollama")
+                self.assertEqual(self.click(app, tab), 0)
+                self.assertEqual(self.click(app, tab, confirms=True), count)
+                self.assertEqual(len(app.checkbox), 0)
+                self.assertNotIn("Not sent", shown(app.warning))
+
+    def test_a_hosted_model_gets_nothing_without_consent(self):
+        for provider in ("openai", "anthropic"):
+            for tab, (_, count) in self.TABS.items():
+                with self.subTest(provider=provider, tab=tab):
+                    app = self.open(provider)
+                    self.assertEqual({box.key for box in app.checkbox}, {f"{name}_consent" for name in self.TABS})
+                    for other in set(self.TABS) - {tab}:  # A tick in another tab does not count.
+                        self.tick(app, other)
+                    self.assertEqual(self.click(app, tab, confirms=True), 0)
+                    self.assertIn("Not sent. This address can lead away from your computer", shown(app.warning))
+                    self.tick(app, tab)
+                    self.assertNotIn("Not sent", shown(app.warning))
+                    self.assertEqual(self.click(app, tab), count)
+
+    def test_a_change_takes_the_tick_away_for_good(self):
+        settings = [("View", "evaluation"), ("Model", "other"), ("Base URL", "https://b.example/v1"),
+                    ("Provider", "anthropic"), ("Provider", "mock")]
+        alerts = {"triage": [("Alert", widget(start().selectbox, "Alert").options[1])],
+                  "paste": [("Alert JSON or plain text", '{"other": 1}')], "batch": []}
+        for tab in self.TABS:
+            for label, value in settings + alerts[tab]:
+                with self.subTest(tab=tab, changed=label, to=value):
+                    app = self.open("openai")
+                    self.tick(app, tab)
+                    before = widget([*app.selectbox, *app.text_input, *app.text_area], label).value
+                    for new in (value, before):
+                        widget([*app.selectbox, *app.text_input, *app.text_area], label).set_value(new)
+                        app.run(timeout=30)
+                        self.assertEqual(self.click(app, tab), 0)
+
+    def test_a_change_of_view_takes_the_tick_away_even_if_the_prompt_stays_the_same(self):
+        """An alert without ATT&CK labels looks the same in both views. The tick is still for one view."""
+        alert = {"alert_id": "S01", "agent": "synthetic-host", "level": 5, "key_fields": {"cmd": "x"}}
+        self.assertEqual(apply_view(alert, "operational"), apply_view(alert, "evaluation"))
+        with tempfile.TemporaryDirectory() as folder:
+            corpus = Path(folder) / "corpus.json"
+            corpus.write_text(json.dumps([alert]), encoding="utf-8")
+            os.environ["ALERTMIND_CORPUS"] = str(corpus)
+            for before, after in (("operational", "evaluation"), ("evaluation", "operational")):
+                for tab in self.TABS:
+                    with self.subTest(tab=tab, view=before):
+                        app = self.open("openai")
+                        widget(app.selectbox, "View").set_value(before)
+                        app.run(timeout=30)
+                        self.tick(app, tab)
+                        self.assertEqual(self.click(app, tab), 1)
+                        widget(app.selectbox, "View").set_value(after)
+                        app.run(timeout=30)
+                        self.assertEqual(self.click(app, tab), 0)
+                        self.assertIn("Not sent", shown(app.warning))
+
+    def test_paste_records_whether_the_call_needed_consent(self):
+        for provider, answers, tick, required, status in (
+                ("mock", True, False, False, "ok"), ("ollama", True, False, False, "error"),
+                ("ollama", False, False, True, "blocked_consent"), ("ollama", False, True, True, "error"),
+                ("ollama", [True, False], False, True, "blocked_consent"),
+                ("openai", False, False, True, "blocked_consent"), ("openai", False, True, True, "error")):
+            with self.subTest(provider=provider, answers=answers, tick=tick):
+                app = self.open(provider)
+                if tick:
+                    self.click(app, "paste")
+                    self.tick(app, "paste")
+                sent = self.click(app, "paste", answers if isinstance(answers, bool) else list(answers))
+                result = app.session_state["paste_result"]
+                self.assertEqual(result["call_status"], status)
+                self.assertIs(result["config"]["egress_consent_required"], required)
+                self.assertEqual(sent, int(status == "error"))  # The server of this test takes the alert and fails.
+                self.assertEqual("No model call was made: the consent is missing." in shown(app.warning),
+                                 status == "blocked_consent")
+
+    def test_the_mock_needs_no_consent(self):
+        app = self.open("mock")
+        for tab in self.TABS:
+            self.assertEqual(self.click(app, tab), 0)
+            self.assertEqual((len(app.checkbox), len(app.error)), (0, 1))  # Only the notice of the Evaluator tab.
+
+
 class ScreenTests(unittest.TestCase):
     def test_alert_header_shows_severity_host_time_and_full_title(self):
         app = start()
@@ -506,7 +706,7 @@ class ScreenTests(unittest.TestCase):
         run = ROOT / "outputs" / "runs" / "20260717_073045_openai_oper_baseline"
         answers = json.loads((run / "assistant_outputs.json").read_text(encoding="utf-8"))
 
-        def replay(provider, system, user, model):
+        def replay(provider, system, user, model, consent):
             return json.dumps(answers[re.search(r'"alert_id": "(A\d\d)"', user)[1]])
 
         app = start()

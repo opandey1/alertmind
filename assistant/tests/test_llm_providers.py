@@ -292,7 +292,7 @@ class ProviderPayloadTests(unittest.TestCase):
                 with self.subTest(error=error.__name__, provider=provider), patch.dict(os.environ, keys), \
                         patch("requests.adapters.HTTPAdapter.send", side_effect=error(f"quotes {MARK}")):
                     with self.assertRaisesRegex(llm.ProviderError, error.__name__) as caught:
-                        llm.call_llm_meta(provider, "system", "user", "m")
+                        llm.call_llm_meta(provider, "system", "user", "m", consent=True)
                     self.assertNotIn(MARK, f"{caught.exception} {caught.exception.meta}")
 
     def test_a_refused_connection_names_the_address_and_the_cause(self) -> None:
@@ -302,7 +302,7 @@ class ProviderPayloadTests(unittest.TestCase):
             with patch.dict(os.environ, {"OLLAMA_BASE_URL": base, "ALERTMIND_LLM_RETRIES": "0",
                                          "no_proxy": "127.0.0.1"}), \
                     self.assertRaises(llm.ProviderError) as caught:
-                llm.call_llm_meta("ollama", "system", "user", "m")
+                llm.call_llm_meta("ollama", "system", "user", "m", consent=True)
         self.assertIn(f"Could not connect to {base}/chat/completions "
                       "(ConnectionError: ConnectionRefusedError)", str(caught.exception))
 
@@ -317,7 +317,8 @@ class ProviderPayloadTests(unittest.TestCase):
                     patch.dict(os.environ, {"OLLAMA_BASE_URL": root}), \
                     patch("requests.adapters.HTTPAdapter.send", side_effect=error), \
                     patch.object(sys, "argv", ["runner.py", "--provider", "ollama", "--model", "m", "--limit", "1",
-                                               "--corpus", corpus, "--timing-log", timing, "--outdir", out]), \
+                                               "--corpus", corpus, "--timing-log", timing, "--outdir", out,
+                                               "--consent", llm.display_endpoint(root)]), \
                     contextlib.redirect_stdout(io.StringIO()) as printed:
                 runner.main()
                 files = [path for path in Path(out).rglob("*") if path.is_file()]
