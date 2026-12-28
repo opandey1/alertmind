@@ -79,7 +79,7 @@ assistant/
 ├── requirements-ci.lock                  # hash-pinned Python 3.12 linux set used by offline CI
 ├── README.md · DESIGN_AND_CHANGELOG.md   # design decisions, review log, Q&A
 │
-├── tests/               # 1551 unittest methods across 82 files
+├── tests/               # 1557 unittest methods across 82 files
 │   ├── test_redact.py            # redaction proof (plants secrets, asserts none leak)
 │   ├── test_redaction_trace.py   # trace masks values; proof and production paths cannot diverge
 │   ├── test_injection.py         # recorded injection scenario (mock + real provider)
@@ -127,7 +127,7 @@ assistant/
 ```bash
 cd assistant
 pip install -r requirements.txt
-python -m unittest discover -s tests -p "test_*.py"   # full suite — 1551 tests
+python -m unittest discover -s tests -p "test_*.py"   # full suite — 1557 tests
 python tests/test_redact.py                       # redaction proof (non-zero exit if a secret leaks)
 python tests/test_injection.py                    # recorded injection scenario (mock)
 python runner.py --provider mock --view operational
@@ -156,7 +156,7 @@ python tests/test_injection.py ollama llama3.1:8b   # the REAL injection proof
 ```
 
 Set `OLLAMA_NO_CLOUD=1` for the Ollama server first. Otherwise these commands send nothing and
-ask for consent (see "No alert leaves this computer without consent" below).
+ask for consent (see "Consent before an alert can leave this computer" below).
 
 Selected Qwen3:8b provenance-rerun configuration (PowerShell):
 
@@ -258,13 +258,15 @@ forgets it.
 **Ollama has its own address.** The app, `runner.py` and `preflight.py` use
 `OLLAMA_BASE_URL`, or `http://localhost:11434/v1` if it is not set. `OPENAI_BASE_URL` has no
 effect on Ollama. If an older `.env` names your Ollama server there, move the address to
-`OLLAMA_BASE_URL`. `runner.py` prints the address before it sends the first alert.
+`OLLAMA_BASE_URL`. `runner.py` prints the address before it sends the first alert. On Windows,
+`http://127.0.0.1:11434/v1` is faster: Ollama listens only on IPv4 by default, but Windows tries
+IPv6 first for `localhost`, which takes about two seconds for each connection.
 
 **An alert goes to the chosen address only.** Redirects are refused. No proxy is used for this
 computer (`localhost`, `127.x.x.x`, `::1`), even if the environment or the system settings name
 one. Hosted addresses still use that proxy.
 
-**No alert leaves this computer without consent.** A model server on this computer can pass an
+**Consent before an alert can leave this computer.** A model server on this computer can pass an
 alert on. Ollama runs its cloud models at ollama.com, and such a model can have any name. So the
 assistant first asks the server, at `/api/status`, whether its cloud functions are off. This
 question holds no key and no alert. Only a clear yes counts. In all other cases, and for every
@@ -275,9 +277,11 @@ hosted address, it needs your consent:
 
 For Ollama 0.16.2 or later, set `OLLAMA_NO_CLOUD=1` for the server, not in the `.env` of the
 assistant, and restart Ollama ([Ollama FAQ](https://docs.ollama.com/faq)). Then no consent is
-needed, and Ollama refuses its cloud models. A local server of another kind, such as a gateway,
-does not give this answer, so it needs consent. The answer is no proof. A tunnel to an Ollama on
-another computer gives the same yes.
+needed, and Ollama refuses its cloud models. Most other local servers do not give this answer, so
+they need consent.
+
+The answer is no proof. The assistant trusts the server that you chose, and cannot see which
+program answers. A gateway, or a tunnel to an Ollama on another computer, can give the same yes.
 
 **Model name + performance notes:**
 - Use the **exact** Ollama tag (`ollama list` / `GET /v1/models`): `llama3.1:8b`, or `llama4:latest` — *with a colon*. `llama4-latest` (hyphen) returns a 404.
@@ -292,7 +296,7 @@ A second Streamlit tab, **🧪 Paste & inspect**, runs arbitrary *synthetic or a
 - **Local, single-user only.** The app accepts connections only from this computer (`.streamlit/config.toml`). Post-v1 work has independently reviewed the least-privilege Indexer identities and restricted SSH transport described in `architecture/soc-architecture.md` §8; the transport proof was merged through PR #16, while the owner-executed rollback/revocation drill awaits independent evidence review. This UI still has no OIDC/application authorization and does not retrieve live Wazuh alerts, so it is not yet production- or multi-user-safe.
 - **Input limits:** ≤ 50,000 chars, depth ≤ 20, ≤ 10,000 nodes.
 - **Hard boundary gate:** a literal `<ALERT_DATA>`/`</ALERT_DATA>` delimiter in any model-bound key or value **blocks the call**. Enforcement independently checks the complete serialized object immediately before the provider path.
-- **Egress consent:** as in §4, bound to the current input, view, provider, model and endpoint. Only `localhost` and loopback IP addresses (`127.x.x.x`, `::1`) count as this computer. Other names and spellings, such as `localhost.` or `127.1`, always need consent. The audit record says whether the call needed it.
+- **Egress consent:** as in §4, bound to the current input, view, provider, model and endpoint. Only `localhost` and loopback IP addresses (`127.x.x.x`, `::1`) count as this computer. Other names and spellings, such as `localhost.` or `127.1`, always need consent. The audit record says whether the call needed it, by the last answer of the server.
 - **Sanitized evidence:** the redaction trace stores masks, lengths and an optional keyed HMAC fingerprint (`ALERTMIND_TRACE_HMAC_KEY`); it never stores an unsalted digest of the raw value. Proof download and a **one-shot idempotent** audit save (`outputs/adhoc/`) omit raw input and tested secret values. A Base URL may only have a scheme, host, port and path. These four are shown and recorded, so a path must not hold a secret. Any other Base URL, and an API key that cannot be sent, is refused before the call and not repeated. Errors of the HTTP library are recorded by name only, also in batch audit logs, because their texts can quote credentials.
 - **State safety:** changing the input/sample clears the old result, editable draft and consent. Configuration changes, the Base URL included, mark a result stale and disable proof/audit actions until rerun.
 - **Untrusted text is never Markdown:** both tabs show model, provider and alert text only as plain text, and the model name and endpoint too. A Markdown image in a model answer would otherwise make the analyst's browser fetch an address that the model chose. The proof is a Markdown file, so all its variable text stands in fenced blocks.

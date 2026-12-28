@@ -276,8 +276,9 @@ class EgressTests(unittest.TestCase):
                     if confirmed:
                         llm.call_llm_meta(provider, "system", "alert text", "m")
                     else:
-                        self.assertIn(f"Nothing was sent to {ENDPOINTS['ollama']}, because",
-                                      self.failure(provider, consent=False))
+                        text = self.failure(provider, consent=False)
+                        self.assertIn(f"Nothing was sent to {ENDPOINTS['ollama']}, because", text)
+                        self.assertIn("This server does not confirm that its cloud functions are off.", text)
                     self.assertEqual([request.url for request in sent],
                                      [QUESTION] + [ENDPOINTS["ollama"]] * confirmed)
                     self.assertEqual((sent[0].method, sent[0].body, sent[0].credentials), ("GET", {}, (None, None)))
@@ -300,7 +301,9 @@ class EgressTests(unittest.TestCase):
         endpoints = {**ENDPOINTS, "ollama": f"{OWN}/chat/completions"}
         for provider, endpoint in endpoints.items():
             with self.subTest(provider=provider), wire(page=PONG) as sent:
-                self.assertIn(f"Nothing was sent to {endpoint}, because", self.failure(provider, consent=False))
+                text = self.failure(provider, consent=False)
+                self.assertIn(f"Nothing was sent to {endpoint}, because", text)
+                self.assertIn("This address can lead away from your computer.", text)
                 self.assertEqual(sent, [])
 
     def test_the_record_of_a_call_says_whether_consent_was_given(self):
@@ -316,6 +319,24 @@ class EgressTests(unittest.TestCase):
                 patch.dict(os.environ, {"ALERTMIND_LLM_RETRIES": "2"}):
             self.failure(consent=False)
         self.assertEqual([request.method for request in sent], ["GET", "POST"] * 3)
+
+    def test_a_refused_repetition_does_not_claim_that_nothing_was_sent(self):
+        """The server confirms and gets the alert, the attempt fails, and then the server no longer confirms."""
+        busy = requests.Response()
+        busy.status_code = 503
+        for failure in (busy, requests.exceptions.ConnectionError("quotes MARK")):
+            for confirmed in (1, 2):
+                with self.subTest(failure=type(failure).__name__, confirmed=confirmed), patch("time.sleep"), \
+                        patch.dict(os.environ, {"ALERTMIND_LLM_RETRIES": "5"}), \
+                        patch.object(llm, "stays_local", side_effect=[True] * confirmed + [False]), \
+                        patch("requests.adapters.HTTPAdapter.send", side_effect=[failure] * 9) as send:
+                    text = self.failure(consent=False)
+                    self.assertEqual([call.args[0].method for call in send.call_args_list], ["POST"] * confirmed)
+                    self.assertIn(f"The alert was not sent again to {ENDPOINTS['ollama']}, because", text)
+                    self.assertIn("An earlier attempt may have reached this server.", text)
+                    self.assertIn("This server does not confirm that its cloud functions are off.", text)
+                    self.assertNotIn("Nothing was sent", text)
+                    self.assertNotIn("MARK", text)
 
     def test_the_alert_takes_the_connection_on_which_the_server_confirmed(self):
         got = []

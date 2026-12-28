@@ -361,11 +361,11 @@ A model server on this computer can pass an alert on. This was reproduced with t
 |---|---|---|
 | 24 | A local Ollama ran its cloud models at ollama.com, and no path asked for consent. A model that is created from a cloud model can have any name, so the name does not show it. For hosted providers, too, only Paste & inspect asked. | Without consent an alert goes only to a server on this computer that confirms that its cloud functions are off. Everything else needs consent, in every tab, and as `--consent` in `runner.py`. |
 
-- **The question.** `GET /api/status` at the same scheme, host and port, without a key and without an alert. Ollama answers it since version 0.16.2. With `OLLAMA_NO_CLOUD=1` it says `cloud.disabled: true` and refuses its cloud models. Only this literal `true` counts. An older version, another program, an error or a redirect counts as no.
-- **One place.** `send()` in `llm.py` asks before every alert, also before a repeated attempt, and sends the alert on the same connection if the server keeps it open. A new path that forgets the consent is refused. `preflight.py` sends no alert, so it needs none. It prints the option that a batch run needs.
+- **The question.** `GET /api/status` at the same scheme, host and port, without a key and without an alert. Ollama answers it since version 0.16.2. With `OLLAMA_NO_CLOUD=1` it says `cloud.disabled: true` and refuses its cloud models. Only this literal `true` counts. An older version, a program without this answer, an error or a redirect counts as no.
+- **One place.** `send()` in `llm.py` asks before every alert, also before a repeated attempt, and sends the alert on the same connection if the server keeps it open. A new path that forgets the consent is refused. If the server no longer confirms before a repeated attempt, the error says that an earlier one may have reached it. `preflight.py` sends no alert, so it needs none. It prints the option that a batch run needs.
 - **What consent is bound to.** In the app: input, view, provider, model and address. In `runner.py`: the address, because the command line already names the rest. The batch audit log records it as `egress_consent` in `request_config`.
-- **When the app asks.** At the click, not while the page is drawn, because an earlier answer could be out of date.
-- **Limits.** The answer is no proof. A tunnel to an Ollama on another computer passes the check, and so does any program that gives the same answer.
+- **When the app asks.** At the click, not while the page is drawn, and again right before each alert, because an earlier answer could be out of date. Proof and audit record of Paste & inspect hold the last answer.
+- **Limits.** The answer is no proof. The check trusts the server that the user chose, and cannot see which program answers. A gateway, or a tunnel to an Ollama on another computer, passes if it gives the same answer.
 
 Tests: `tests/test_egress.py`, `tests/test_app_ui.py`, `tests/test_paste_pipeline.py`.
 

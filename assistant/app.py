@@ -174,7 +174,8 @@ with rendered[0]:
     prompt = build_user_prompt(viewed)
     place = st.container()  # Above the button, but filled when the click is known.
     clicked = st.button("🤖 Triage with assistant", type="primary")
-    consent, send = ask_consent(place, clicked, "triage", "this alert is", prompt, provider, model)
+    consent, send = ask_consent(place, clicked, "triage", "this alert is", json.dumps([view, prompt]),
+                                provider, model)
     if send:
         with st.spinner("Calling the model …"):
             try:

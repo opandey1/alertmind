@@ -72,7 +72,8 @@ def render(*, provider, model, view, prompt_name):
         try:
             result = pc.run_paste_pipeline(
                 raw_input, provider=provider,
-                model=model, view=view, prompt_name=prompt_name, consent=consent, allow_call=send)
+                model=model, view=view, prompt_name=prompt_name, consent=consent,
+                consent_required=None if consent else not send)  # ask_consent() has just asked.
             result["reference_label"] = ref.strip()
             st.session_state["paste_result"] = without_broken_unicode(result)
         except pc.PasteInputError as e:

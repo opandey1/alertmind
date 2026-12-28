@@ -260,7 +260,16 @@ class RedirectRefused(RuntimeError):
 
 
 class ConsentRequired(RuntimeError):
-    """The alert could leave this computer, and nobody agreed to that. Nothing was sent."""
+    """The alert could leave this computer, and nobody agreed to that. This attempt sent nothing."""
+
+    def __init__(self, url: str, earlier: bool = False):
+        self.earlier = earlier  # The server confirmed before, and an attempt may have reached it.
+        if earlier:
+            what = (f"The alert was not sent again to {url}, because the consent is missing. "
+                    "An earlier attempt may have reached this server.")
+        else:
+            what = f"Nothing was sent to {url}, because the consent is missing."
+        super().__init__(f"{what} {why_consent(url)}")
 
 
 def _session(url: str):
@@ -278,8 +287,8 @@ def stays_local(url: str, session=None) -> bool:
 
     Ollama runs its cloud models at ollama.com, also under a name of your own. Since version 0.16.2
     it can switch that off and says so. Only a literal true counts: an older Ollama, another program,
-    an error or a redirect confirms nothing. It is no proof. A tunnel to an Ollama on another
-    computer gives the same answer.
+    an error or a redirect confirms nothing. It is no proof. Any program can give this answer, for
+    example a gateway, or a tunnel to an Ollama on another computer.
     """
     here = origin(url)
     if not here or not is_loopback(here):
@@ -309,7 +318,7 @@ def send(method: str, url: str, *, consent: bool = False, **options):
     """
     with _session(url) as session:
         if method != "GET" and not consent and not stays_local(url, session):
-            raise ConsentRequired(f"Nothing was sent to {url}, because the consent is missing. {why_consent(url)}")
+            raise ConsentRequired(url)
         # Without an auth of its own, a .netrc file can replace the API key.
         r = session.request(method, url, allow_redirects=False, auth=lambda request: request, **options)
     if r.status_code in range(300, 400):
@@ -373,7 +382,11 @@ def _post(url, headers, payload, consent=False):
     for attempt in range(retries + 1):
         try:
             r = send("POST", url, consent=consent, headers=headers, json=payload, timeout=timeout)
-        except (ConsentRequired, RedirectRefused):
+        except ConsentRequired:
+            if attempt:
+                raise ConsentRequired(url, earlier=True) from None
+            raise
+        except RedirectRefused:
             raise
         except requests.exceptions.Timeout:
             raise RuntimeError(
@@ -744,7 +757,7 @@ def _ollama(system: str, user: str, model: str, consent: bool = False) -> tuple[
             ["attack_technique_id.pattern"] if structured_outputs else []
         ),
         "runtime_attack_id_validation": True,
-        "egress_consent": consent,  # False: the server confirmed that its cloud functions are off.
+        "egress_consent": consent,  # False: the server had to confirm before every attempt.
     }
     try:
         response = _post(

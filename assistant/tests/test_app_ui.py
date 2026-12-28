@@ -23,6 +23,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import paste_core  # noqa: E402,F401  (imported so that its model call can be patched)
 from samples import INJECTED_ALERT, PLANTED_SECRETS_ALERT  # noqa: E402
+from views import apply_view  # noqa: E402
 
 DRAFT = "Draft user message (editable)"
 PAYLOAD = "![x](http://127.0.0.1:9/leak.png) [x](http://127.0.0.1:9/leak)"
@@ -546,6 +547,10 @@ class ConsentTests(unittest.TestCase):
                 self.assertIn("Not sent. This server does not confirm", shown(app.warning))
                 self.tick(app, tab)
                 self.assertNotIn("Not sent", shown(app.warning))
+                # With the tick nobody asks the server, so the page may not promise that it confirms.
+                self.assertIn("Unless you consent, they go only if it confirms", shown(app.caption))
+                self.assertIn("With your consent, it may pass them on", shown(app.caption))
+                self.assertNotIn("and only if it confirms", shown(app.caption))
                 self.assertEqual(self.click(app, tab), count)
 
     def test_a_refused_click_keeps_what_was_typed_in_every_tab(self):
@@ -578,6 +583,13 @@ class ConsentTests(unittest.TestCase):
             for answers in ([False] + [True] * 30, [True] + [False] * 30):
                 with self.subTest(tab=tab, first_answer=answers[0]):
                     self.assertEqual(self.click(self.open("ollama"), tab, answers), 0)
+
+    def test_a_click_asks_the_server_once_and_then_before_each_alert(self):
+        for tab, (_, count) in self.TABS.items():
+            with self.subTest(tab=tab):
+                answers = [True] * 30
+                self.assertEqual(self.click(self.open("ollama"), tab, answers), count)
+                self.assertEqual(30 - len(answers), 1 + count)
 
     def test_after_the_setting_is_changed_no_consent_is_needed(self):
         for tab, (_, count) in self.TABS.items():
@@ -617,6 +629,46 @@ class ConsentTests(unittest.TestCase):
                         widget([*app.selectbox, *app.text_input, *app.text_area], label).set_value(new)
                         app.run(timeout=30)
                         self.assertEqual(self.click(app, tab), 0)
+
+    def test_a_change_of_view_takes_the_tick_away_even_if_the_prompt_stays_the_same(self):
+        """An alert without ATT&CK labels looks the same in both views. The tick is still for one view."""
+        alert = {"alert_id": "S01", "agent": "synthetic-host", "level": 5, "key_fields": {"cmd": "x"}}
+        self.assertEqual(apply_view(alert, "operational"), apply_view(alert, "evaluation"))
+        with tempfile.TemporaryDirectory() as folder:
+            corpus = Path(folder) / "corpus.json"
+            corpus.write_text(json.dumps([alert]), encoding="utf-8")
+            os.environ["ALERTMIND_CORPUS"] = str(corpus)
+            for before, after in (("operational", "evaluation"), ("evaluation", "operational")):
+                for tab in self.TABS:
+                    with self.subTest(tab=tab, view=before):
+                        app = self.open("openai")
+                        widget(app.selectbox, "View").set_value(before)
+                        app.run(timeout=30)
+                        self.tick(app, tab)
+                        self.assertEqual(self.click(app, tab), 1)
+                        widget(app.selectbox, "View").set_value(after)
+                        app.run(timeout=30)
+                        self.assertEqual(self.click(app, tab), 0)
+                        self.assertIn("Not sent", shown(app.warning))
+
+    def test_paste_records_whether_the_call_needed_consent(self):
+        for provider, answers, tick, required, status in (
+                ("mock", True, False, False, "ok"), ("ollama", True, False, False, "error"),
+                ("ollama", False, False, True, "blocked_consent"), ("ollama", False, True, True, "error"),
+                ("ollama", [True, False], False, True, "blocked_consent"),
+                ("openai", False, False, True, "blocked_consent"), ("openai", False, True, True, "error")):
+            with self.subTest(provider=provider, answers=answers, tick=tick):
+                app = self.open(provider)
+                if tick:
+                    self.click(app, "paste")
+                    self.tick(app, "paste")
+                sent = self.click(app, "paste", answers if isinstance(answers, bool) else list(answers))
+                result = app.session_state["paste_result"]
+                self.assertEqual(result["call_status"], status)
+                self.assertIs(result["config"]["egress_consent_required"], required)
+                self.assertEqual(sent, int(status == "error"))  # The server of this test takes the alert and fails.
+                self.assertEqual("No model call was made: the consent is missing." in shown(app.warning),
+                                 status == "blocked_consent")
 
     def test_the_mock_needs_no_consent(self):
         app = self.open("mock")

@@ -81,8 +81,9 @@ def ask_consent(place, clicked: bool, tab: str, subject: str, text: str, provide
     here = is_loopback(endpoint)
     with place:
         if here:
-            st.caption("Model server on this computer. Alerts go straight to it, without a proxy or a redirect, "
-                       "and only if it confirms that its cloud functions are off.")
+            st.caption("Model server on this computer. Alerts go straight to it, without a proxy or a redirect. "
+                       "Unless you consent, they go only if it confirms that its cloud functions are off. "
+                       "With your consent, it may pass them on to other providers.")
             allowed = "any provider that this server uses"
         else:
             st.markdown("**External endpoint selected:**")
