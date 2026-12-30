@@ -22,8 +22,9 @@ Streamlit `>=1.59` user specification and Streamlit 1.62.0 CI lock
 
 **Active Phase 1 exit scope:** the [finite local-first checklist](rbac-phase1-exit-checklist.md)
 records the foundation and P1-01 through P1-03 as complete within scope.
-P1-04 through P1-06 remain open. The checklist preserves
-expanded OS/runtime-attestation framework. Existing experimental guards remain
+P1-04 through P1-06 remain open. The checklist preserves TLS, backend RBAC,
+scoped transport and recoverability while deferring the expanded
+OS/runtime-attestation framework. Existing experimental guards remain
 blocked and review debt remains open. No live operation is released by this
 planning update; OIDC and application integration are still unimplemented.
 

@@ -10,12 +10,10 @@ It is built to be **safe** (secrets redacted before the model; alert content tre
 
 ## 1. Pipeline
 
-**Transport maintenance and rollback (2026-09-07):** The OpenSSH `.3.6`
-boot-order maintenance evidence and guards were independently approved and
-merged through PR #20. The subsequent owner-executed
-[rollback/revocation record](../evidence/rbac/phase1c-rollback-revocation-proof.md)
-awaits independent review and retains its interruptions and rechecks.
-No live reader or application authentication is implemented.
+**Lab transport, not a live reader.** The OpenSSH `.3.6` boot-order evidence
+was accepted in PR #20. The [service credential and SSH key drill](../evidence/rbac/phase1c-rollback-revocation-proof.md)
+was accepted in PR #21, including the recorded interruptions and rechecks.
+See [project status](../docs/project-status.md) for the remaining access work.
 
 **Batch evaluation path** (the measured artifact):
 
