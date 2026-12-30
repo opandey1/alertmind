@@ -5,14 +5,14 @@ enforcement gates are independently approved and merged through PR #10. The
 restricted Phase 1C SSH transport was owner-executed, independently reviewed
 and merged through PR #16 at `0ebc665`; its rollback/revocation drill was
 completed through owner-reported checkpoints and independently approved in
-PR #21 at `41105a9`. The current [Server/Dashboard package](runbooks/rbac-server-dashboard-readonly.md)
-implements a local inventory collector and defines the next configuration/proof
-gate. Live Server/Dashboard configuration, OIDC and application integration
-remain unimplemented.
+PR #21 at `41105a9`. The Dashboard broker TLS change passed scoped
+acceptance. The October human configuration was rejected in review; the
+[approved replacement](runbooks/rbac-human-readonly-deployment.md) is not
+installed. See [project status](project-status.md) for the evidence boundary.
 
 **Date:** 1 September 2026
 
-**Last updated:** 1 October 2026 (local-first release scope)
+**Status updated:** 30 December 2026 (local-first release scope set 1 October)
 
 **Applies to:** current `assistant/` package; submitted-v1 Wazuh 4.14.5
 baseline; current live `wazuh-indexer` 4.14.7-1 / OpenSearch 2.19.5;
@@ -21,8 +21,8 @@ Streamlit `>=1.59` user specification and Streamlit 1.62.0 CI lock
 **Roadmap item:** Post-v1 local-first access control and live alert ingestion
 
 **Active Phase 1 exit scope:** the [finite local-first checklist](rbac-phase1-exit-checklist.md)
-has one completed foundation and six pending acceptance outcomes. It preserves
-TLS, backend RBAC, scoped transport and recoverability while deferring the
+records the foundation and P1-01 through P1-03 as complete within scope.
+P1-04 through P1-06 remain open. The checklist preserves
 expanded OS/runtime-attestation framework. Existing experimental guards remain
 blocked and review debt remains open. No live operation is released by this
 planning update; OIDC and application integration are still unimplemented.

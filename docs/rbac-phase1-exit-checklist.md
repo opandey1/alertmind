@@ -8,8 +8,9 @@ an owner-controlled lab. This checklist is the active Phase 1 release scope. It
 supersedes the expanded runtime-attestation/maintenance work as a prerequisite,
 not the existing TLS, authorization, secret-handling or recovery requirements.
 The [main plan](rbac-wazuh-read-only-implementation-plan.md) remains the feature
-contract; the [human-access runbook](runbooks/rbac-server-dashboard-readonly.md)
-supplies the detailed acceptance boundaries.
+contract. See the [project status](project-status.md) for the reader summary and the
+[current human-access runbook](runbooks/rbac-human-readonly-deployment.md) for the
+deployment, recovery and acceptance boundaries.
 
 ## 1. Finite exit checklist
 
@@ -26,10 +27,10 @@ An outcome closes only when its required evidence is recorded and accepted.
 | ID | Outcome | Required evidence | Current status |
 | --- | --- | --- | --- |
 | P1-00 | Preserve accepted foundation | Indexer roles/direct mappings, agent-001/002 DLS, scoped `own_index`, service read/write-denial proof, restricted SSH/TLS and completed credential/key drill | Complete recorded checkpoints; not a fresh health assertion |
-| P1-01 | Reviewed, deployable broker TLS package | Existing shared-client candidate/actual-client fixture; compact startup check; exact supported package; scoped install, private backup and interruption-safe recovery instructions; focused independent review | Complete: focused approvals owner-confirmed for `7e53ecd`, `d5741e9`, `9dda08b` and `6ca2090`; new original-VM entry/packet still requires its own review/release |
+| P1-01 | Reviewed, deployable broker TLS package | Existing shared-client candidate/actual-client fixture; compact startup check; exact supported package; scoped install, private backup and interruption-safe recovery instructions; focused independent review | Complete: focused approvals owner-confirmed for `7e53ecd`, `d5741e9`, `9dda08b` and `6ca2090`; original-VM deployment and acceptance are separate (P1-03) |
 | P1-02 | Disposable-clone deployment rehearsal | New package installs, starts securely, rejects drift, survives interrupted installation in a stopped state and restores a verified secure configuration | Complete recorded owner-executed checkpoints, 3 October: E3/E4, expected exit 73, native inhibitor/guard refusals, rollback, secure restoration and final pause; not actual broker acceptance |
 | P1-03 | Actual Dashboard broker TLS and continuity | Actual login, scoped Server read and refresh/re-authentication path; correct peer identity; synthetic negative TLS tests; administrator and two saved dashboards preserved | Complete scoped recorded checkpoints: original deployment and trusted L6 PASS; owner confirms focused reviewer acceptance of retained synthetic retry plus trusted reauthentication. Actual issued-token HTTP-401 retry remains NOT TESTED; no reviewer artifact supplied here |
-| P1-04 | Exact human read-only configuration | Actual Dashboard authorization context and matching rules; fresh relevant permission baseline; exact `socanalyst` Server mapping; read access to saved objects (`.kibana`); analyst role absent from the read-only UI list; owner decisions on broader Server reads and on the `.kibana` read | **Rework.** The October package was installed on 6 October as designed, but its UI label hides the Wazuh pages and Discover from the analyst, and the Indexer role cannot read saved objects. Broader Server scope, the complete H3 baseline and the [6 October scoped-account result](../evidence/rbac/dashboard-context-result-2026-10-06.md) stay accepted. The [corrected package](runbooks/rbac-human-readonly-deployment.md) awaits focused re-review and a separate live release. The owner approved the `.kibana` read on 25 December |
+| P1-04 | Exact human read-only configuration | Actual Dashboard authorization context and matching rules; fresh relevant permission baseline; exact `socanalyst` Server mapping; read access to saved objects (`.kibana`); analyst role absent from the read-only UI list; owner decisions on broader Server reads and on the `.kibana` read | **Approved correction, not deployed.** The October package was installed on 6 October and rejected in December review: the UI label and missing saved-object access blocked the intended workflow in rehearsal. Broader Server scope, the complete H3 baseline and the [6 October scoped-account result](../evidence/rbac/dashboard-context-result-2026-10-06.md) stay accepted. The [corrected package](runbooks/rbac-human-readonly-deployment.md) through `8cb6af9` passed focused review (PR #117). Live replacement and verification still require a separate release. The owner approved the `.kibana` read on 25 December |
 | P1-05 | Human allow/deny acceptance | Fresh analyst session can perform approved reads and view both dashboards; agent 000 excluded from alert data; backend writes/admin/actions denied using reviewed safe probes; administrator still works | On hold until the corrected package is live. M6 has not been run. The three deliberate write probes stay NOT TESTED; the [runbook](runbooks/rbac-human-readonly-deployment.md) names the other evidence that the reviewer accepts, and its conditions |
 | P1-06 | Recovery, evidence and Phase 1 closure | Scoped rollback and secure restoration of the new changes; sanitized results and limitations; focused independent approval of the deployed path and acceptance record | Pending. The deployed TLS path has a reviewer approval of 24 December; the human read-only path needs the corrected package |
 
@@ -115,14 +116,16 @@ removing a mapping is not an instant logout guarantee.
 | C — live feature | Owner-approved maintenance window: P1-03 TLS, then P1-04 exact human configuration and P1-05 behavior | TLS acceptance before credentialed run-as/configuration; explicit permission-scope decision before human activation |
 | D — close Phase 1 | P1-06 recovery/evidence/review, then proceed directly to Phase 2 | No completion claim until all six outcomes are accepted |
 
+**Checkpoint history, not current instructions.** The table in §1 takes precedence.
+
 Batch A/B and scoped corrections have owner-confirmed focused approval, not
 Codex self-review or reviewer artifacts supplied in this repository. Earlier
 failed preflights, staging and approved service recovery remain separate history.
 The [accepted remaining clone sequence](../evidence/rbac/compact-broker-clone-proof-2026-10-03.md)
 closes P1-02. Do not rebuild/replay it or use its clone-only helper/driver as an
-original-VM execution release. Next is a separately reviewed and owner-released
-Batch C human work using the [fresh baseline package](runbooks/rbac-human-permission-baseline.md)
-after focused review/release. Original-VM TLS deployment/start and fresh trusted
+original-VM execution release. Batch C subsequently used the
+[baseline package](runbooks/rbac-human-permission-baseline.md) and its corrections.
+Original-VM TLS deployment/start and fresh trusted
 L6 functional results are recorded; the owner confirmed focused acceptance of
 retained synthetic retry plus trusted reauthentication for P1-03. The actual live
 HTTP-401 row remains NOT TESTED. See the [later disposition and failed-baseline
@@ -132,14 +135,10 @@ diagnosis](../evidence/rbac/human-baseline-diagnostic-2026-10-03.md).
 phase before stopping. A separately released Server-only run authenticated then
 failed during inventory without a code; [result retained](../evidence/rbac/server-inventory-diagnostic-2026-10-04.md).
 The [diagnostic-only revision](runbooks/rbac-server-inventory-diagnostics.md)
-reports fixed operation/category labels, without weakening TLS, read scopes,
-limits or validation. It is held for review/release, not a proven live fix or
-P1-04 acceptance. Do not reset passwords or replay accepted drills to address it.
-P1-04–06 remain unclosed; human context/mapping/UI/denials are pending. Do not
-rerun the old failed H3; the corrected packet uses a new stage and requires renewed
-focused approval and owner run release, without altering the existing permissions.
-No additional approval cycle is needed at every successful checkpoint of that
-single released batch; an actual failure still stops the run for correction.
+added fixed operation/category labels without weakening TLS, read scopes,
+limits or validation. The subsequent Server inventory and complete H3 baseline
+were accepted. Do not replay H3, reset passwords or repeat accepted drills.
+A completed baseline is not P1-04 acceptance.
 
 New stop points must cite a concrete failure affecting one of these outcomes,
 the minimal corrective work and the acceptance check. A precautionary desire
@@ -153,12 +152,10 @@ recovery. Neither existing admin predicate matched; the catalog and installed
 derivation pins were equal before/after. Owner subsequently confirmed normal
 logout/no additional changes. Account/factory equivalence remains owner-attested,
 not exact outgoing run-as capture or actual human Server-policy proof. No repeat
-of C3–C5/H3 or accepted foundation drills is requested. The new [human package](runbooks/rbac-human-readonly-deployment.md)
-adds only the scoped Server rule/edge and read-only UI list, with private rollback,
-secure restoration and actual-session acceptance. Review must cover this result,
-predicate and fail-safe probe and explicitly settle the unrun agent-action/write
-rows. Offline implementation does not close P1-04, P1-05 or P1-06 or authorize VM
-installation. Earlier failed attempts and unknown guest-freeze/DB-exit cause stay
+of C3–C5/H3 or accepted foundation drills is requested. The October package
+added the scoped Server rule/edge and a Dashboard read-only UI setting.
+That package is superseded; see the December correction below. Earlier failed
+attempts and the unknown guest-freeze/DB-exit cause stay
 retained; completed recovery is not a cause or continuous-health proof.
 
 25 December follow-up: the October package described above was installed on 6
@@ -167,10 +164,15 @@ human package, because its UI label hides the Wazuh pages and Discover from the
 analyst and the Indexer role cannot read saved objects. M6 is on hold and was
 not run. The [reworked package](runbooks/rbac-human-readonly-deployment.md) adds
 only the Server rule and the `.kibana` read block, and touches no Dashboard file
-or service. The owner approved the `.kibana` read on 25 December. Two focused
-reviews on 26 December asked for changes, which await re-review. Then it needs one
-separately released window: October rollback, corrected install, recovery
-exercise, then M6. See the [review notes](reviews/human-readonly-rework-2026-12-25.md).
+or service. The owner approved the `.kibana` read on 25 December.
+
+26 December disposition: two rounds of findings were addressed. The final
+correction at `8cb6af9` passed focused review and was merged in
+[PR #117](https://github.com/opandey1/alertmind/pull/117). See the dated
+[review submission](reviews/human-readonly-rework-2026-12-25.md) for the issues
+and offline evidence. This does not install the correction. The original VM
+still needs a separately released window for October rollback, corrected
+installation and the recovery exercise. M6 requires its own one-run release.
 
 ## 5. Trusted lab boundary and deferred work
 

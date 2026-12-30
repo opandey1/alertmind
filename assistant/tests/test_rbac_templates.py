@@ -828,7 +828,9 @@ Required corrections""".splitlines()
             "Executed and independently reviewed Phase 1C transport inputs",
             siem_readme,
         )
-        self.assertIn("Unexecuted Phase 1C rollback/revocation inputs", siem_readme)
+        self.assertIn("Completed Phase 1C rollback/revocation drill inputs", siem_readme)
+        self.assertIn("../../evidence/rbac/phase1c-rollback-revocation-proof.md", siem_readme)
+        self.assertNotIn("Unexecuted Phase 1C rollback/revocation inputs", siem_readme)
         self.assertNotIn("OpenSSH remains uninstalled", siem_readme)
         self.assertNotIn("Unexecuted Phase 1C transport inputs", siem_readme)
 
@@ -1013,10 +1015,10 @@ Required corrections""".splitlines()
         self.assertGreater(len(test_files), 0)
         docs = {
             name: (REPO_ROOT / name).read_text(encoding="utf-8")
-            for name in ("README.md", "assistant/README.md")
+            for name in ("README.md", "assistant/README.md", "docs/project-status.md")
         }
         for name, pattern, expected in (
-            ("README.md", r"current suite contains \*\*(\d+) tests\*\*", str(method_count)),
+            ("docs/project-status.md", r"current suite contains \*\*(\d+) tests\*\*", str(method_count)),
             ("README.md", r"runs the (\d+)-test regression suite", str(method_count)),
             ("assistant/README.md", r"# full suite — (\d+) tests", str(method_count)),
             ("assistant/README.md", r"# (\d+) unittest methods across (\d+) files",
