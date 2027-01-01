@@ -1,15 +1,22 @@
-# Dashboard broker TLS — offline candidate, not deployed
+# Dashboard broker TLS
+
+> **Recorded status:** The compact package was deployed on the original lab VM.
+> Administrator login, Server reads, reauthentication and both saved dashboards
+> passed scoped acceptance (P1-03). Actual issued-token HTTP 401 retry was **not tested**.
+> The experimental OS/runtime attestation framework is **not deployed**.
+> See [project status](../../../docs/project-status.md) for open analyst and recovery
+> work. This page does not authorize a new run.
+
+## Deployment history
 
 **1 October 2026 release scope:** the [finite Phase 1 checklist](../../../docs/rbac-phase1-exit-checklist.md)
-selects this shared-client candidate plus a new compact, separately reviewed
-deploy/start/recovery package under trusted lab administration. The expanded
-operator/OS-attestation framework is preserved experimental work, not a release
-prerequisite. Its guard/controller remain blocked; no existing test, runtime
-check, evidence or review obligation is removed, and nothing is deployed here.
+selected the shared-client candidate and a compact deployment and recovery
+package under trusted lab administration. The experimental guard and controller
+remain blocked. Their tests, evidence and review obligations remain in place.
 
-**Batch A package:** [compact deployment/startup/recovery](../../../docs/runbooks/rbac-broker-tls-compact-deployment.md)
-is implemented offline; the owner confirmed focused independent approval of
-`7e53ecd` and reused candidate on 1 October (not a Codex self-review). The separate
+**Batch A:** the owner confirmed focused independent approval of the
+[compact package](../../../docs/runbooks/rbac-broker-tls-compact-deployment.md)
+(`7e53ecd`) and reused candidate on 1 October (not a Codex self-review). The separate
 `compact_operator.py`/`build_compact_bundle.py` use fixed targets, conventional
 trusted-admin tooling, persistent deny-start inhibition and private recovery
 state. Rollback of original unverified bytes never restarts Dashboard. This
@@ -34,16 +41,16 @@ accepts P1-02 owner-executed native interruption/refusal/rollback/restoration
 checkpoints, not actual broker login/read/refresh or original-VM deployment. The
 clone-only fault driver is never installed as the production startup helper.
 
-**Batch C preparation:** the [original-VM maintenance package](../../../docs/runbooks/rbac-broker-tls-compact-live-deployment.md)
-adds a fixed facade/public builder, reusing pinned operator and endpoint functions
-without executing the clone driver/CLI. Separate private endpoint recovery state;
-unchanged production startup helper. It awaits focused review and owner release.
-No original VM, credential, mapping or saved object has been changed by this work.
+**Batch C:** the [original-VM package](../../../docs/runbooks/rbac-broker-tls-compact-live-deployment.md)
+reused the pinned operator and endpoint functions without the clone driver.
+It separated private endpoint recovery state and retained the production
+startup helper. The [Phase 1 checklist](../../../docs/rbac-phase1-exit-checklist.md)
+records the later deployment and the limits of administrator acceptance.
 
 This is Choice 1 of the [approved design](../../../docs/hardening/broker-tls/hardening.md).
-The existing shared client disables TLS peer verification for both internal
-and scoped authentication/requests. This package builds a candidate and tests
-that boundary; **it does not change the VM or authorize a Dashboard restart**.
+The vendor client disabled TLS peer verification for both internal and scoped
+requests. The offline builder produces the patched client; it does not install
+it or authorize a Dashboard restart.
 
 ## Build and provenance
 
@@ -85,11 +92,11 @@ The expected output hash includes this removal.
 
 ## Candidate boundary
 
-The September 14 revision moves the proposed public trust file outside the
+The September 14 revision moved the proposed public trust file outside the
 vendor-owned configuration tree. Claude approved the rebuilt candidate and
-contract; PR #41 merged them. It is not installed. The previous candidate remains historical evidence,
-not a compatible manifest for this revision. See
-[trust-path verification](verification-2026-09-14.json) and the
+contract; PR #41 merged them. That merge did not install the patch. The previous
+candidate remains historical evidence, not a compatible manifest for this
+revision. See [trust-path verification](verification-2026-09-14.json) and the
 [layout decision](OPERATOR.md#root-controlled-bootstrap).
 
 - One shared HTTPS agent verifies the certificate and hostname using a bounded,
@@ -112,10 +119,9 @@ not a compatible manifest for this revision. See
   Upstream HTTP error data is still application data, **not guaranteed redacted**;
   callers must not treat arbitrary error bodies as safe logs.
 - Trust is loaded at construction. Updates require an intentional guarded
-  restart; this candidate does not watch files. The separate compact package
-  implements fixed startup/install/recovery behavior with accepted clone checkpoints;
-  original-VM deployment and actual broker acceptance remain pending. The
-  [offline operator safety core](OPERATOR.md) now implements the byte-check and
+  restart; this candidate does not watch files. The compact package handles
+  startup, installation and recovery. The separate experimental
+  [offline operator safety core](OPERATOR.md) implements the byte-check and
   recovery-decision portion only; it is not an installed guard or live installer.
 
 ## Explicit synthetic tests
@@ -203,7 +209,7 @@ roots and call out deferred `pwd`/`grp` lookup. They do not establish trusted
 stdlib bytes or import origins; see the [runtime trust boundary](../../../docs/runbooks/rbac-guard-python-runtime-trust.md).
 The opt-in TLS fixture is **not** included in the CI badge's test count.
 
-## Acceptance still blocked
+## Limits of the September fixture evidence
 
 The package primary Node binary/header identify **18.19.0**; its manifest
 records the Linux binary digest. Package axios resolves its own nested
@@ -225,16 +231,13 @@ that approval is merged in PR #32 (`5691d42`). Native filesystem, packaged
 runtime and live acceptance limits remain. Historical author verification JSON
 records retain their then-pending review status; later approval is in HANDOFF.
 
-The finite local-first checklist now supersedes the earlier expanded runtime
-attestation prerequisites. Focused package/candidate approvals are owner-confirmed
-and the finite native clone rehearsal is accepted; do not replay it. The new
-original-VM facade/packet still needs focused review, fresh relevant compatibility,
-explicit downtime/start release, actual broker behavior/latency acceptance and
-admin/saved-dashboard continuity. Normal supported vendor runtime is trusted lab
-input, not a claim of independently attested packaged Node. Stop Dashboard before
-client changes; stopping the assistant alone does not stop broker traffic.
-Restoring vulnerable original bytes is not authorization to restart them.
+The [finite checklist](../../../docs/rbac-phase1-exit-checklist.md) supersedes
+the earlier runtime attestation prerequisites. The accepted clone rehearsal
+and subsequent original-VM checks are separate from these fixture results.
+The lab trusts the vendor runtime; it does not independently attest packaged
+Node. Do not replay the rehearsal.
 
-No new VM output, role/grant, credential, SSH change or model rerun is requested
-by this offline deliverable. Real broker context, admin/saved-object continuity
-and later analyst acceptance remain separate gates.
+Stop Dashboard before client changes; stopping the assistant alone does not
+stop broker traffic. Restoring vulnerable original bytes is not authorization
+to restart them. No new VM output, role change, credential or model rerun is
+requested here.

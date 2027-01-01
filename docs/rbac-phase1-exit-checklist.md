@@ -199,9 +199,10 @@ insecure fallback, auto-refresh pins or describe this as a general upgrade engin
 
 ## 6. CI and the route through Phases 2–5
 
-Keep the full existing offline CI suite and frozen-evidence verifier. The
-current 1294-method baseline is regression coverage, not live-feature proof or
-a target to increase. No tests are deleted or weakened by this scope decision.
+Keep the full offline CI suite and frozen-evidence verifier. The 1 October 2026
+baseline of 1,294 test methods records the coverage at that decision, not the
+[current count](project-status.md#reading-the-evidence), a growth target or
+proof of live behavior. No tests are deleted or weakened by this scope decision.
 Add tests only for changed active-path behavior, documented failure modes and
 the actual feature contract. Test consolidation is a separate future task.
 

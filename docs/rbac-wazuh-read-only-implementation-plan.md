@@ -12,10 +12,10 @@ installed. See [project status](project-status.md) for the evidence boundary.
 
 **Date:** 1 September 2026
 
-**Status updated:** 30 December 2026 (local-first release scope set 1 October)
+**Status updated:** 1 January 2027 (local-first release scope set 1 October 2026)
 
 **Applies to:** current `assistant/` package; submitted-v1 Wazuh 4.14.5
-baseline; current live `wazuh-indexer` 4.14.7-1 / OpenSearch 2.19.5;
+baseline; last recorded `wazuh-indexer` 4.14.7-1 / OpenSearch 2.19.5;
 Streamlit `>=1.59` user specification and Streamlit 1.62.0 CI lock
 
 **Roadmap item:** Post-v1 local-first access control and live alert ingestion
@@ -67,8 +67,12 @@ alert-ingestion path must be corrected when the feature is proven.
 The plan is based on the current repository rather than the earlier
 `assistant_v4` proposal:
 
-- `assistant/app.py` currently has no authentication and writes user-entered
-  provider URLs and keys into process-wide environment variables.
+- [The local app](../assistant/app.py) has no login. It keeps provider URLs
+  and keys entered in the sidebar in Streamlit session state. For non-mock
+  providers it passes a copy to the [provider client](../assistant/llm.py)
+  through a context variable, without writing those entries to the process
+  environment. Shell and `.env` settings are separate defaults. Session state is not an
+  authorization boundary.
 - `assistant/paste_tab.py` and `assistant/paste_core.py` already implement
   Paste & inspect, input limits, redaction with trace, injection visibility,
   the independent delimiter gate, egress consent, schema validation and an
@@ -78,8 +82,8 @@ The plan is based on the current repository rather than the earlier
   currently permits `streamlit>=1.59`; `assistant/requirements-ci.lock` is the
   reproducible Python 3.12 Linux CI lock and pins Streamlit 1.62.0. Neither
   currently includes the Streamlit authentication extra/Authlib.
-- The submitted v1 used an all-in-one Wazuh 4.14.5 deployment. The current live
-  Indexer package is 4.14.7-1 with OpenSearch/OpenSearch Security 2.19.5; this
+- The submitted v1 used an all-in-one Wazuh 4.14.5 deployment. The later lab
+  recorded Indexer 4.14.7-1 with OpenSearch/OpenSearch Security 2.19.5; this
   is post-v1 lab drift and does not retroactively change the v1 evidence. The
   Indexer remains localhost-only. The Phase 0 baseline found the canonical
   roles, mappings and users absent. The two custom roles and users were later
@@ -472,7 +476,10 @@ reviewed compatibility context must preserve those verification properties
 and explicitly accept the broader strictness reduction; never substitute an
 unverified context.
 
-SSH is currently inactive. Its reviewed Phase 1 configuration must:
+The [Phase 1C checks](../evidence/rbac/phase1c-ssh-transport-proof.md) verified
+restricted SSH forwarding and the [boot-order check](../evidence/rbac/phase1c-ssh-boot-order-proof.md)
+verified recovery after reboot. These records do not show whether SSH or the
+Windows tunnel is running now. The reviewed configuration must:
 
 - listen only on VM host-only address `192.168.56.102`, not NAT or wildcard;
 - disable root, password and keyboard-interactive login;
@@ -732,11 +739,10 @@ Phase 0 is closed. The approved commit is merged to `main` at `de4b6a5`.
 
 ### Phase 1 — Wazuh RBAC and transport
 
-**1 October work-order decision:** follow the [finite exit checklist](rbac-phase1-exit-checklist.md)
-for the remaining broker TLS, human-access and acceptance work. Its compact
-deployment path replaces completion of the expanded experimental maintenance
-framework as a release prerequisite. Preserve the completed checkpoints below;
-do not repeat their drills. The detailed human-access criteria remain binding.
+The [finite exit checklist](rbac-phase1-exit-checklist.md) records the compact
+broker TLS deployment and scoped administrator acceptance (P1-03). The expanded
+runtime-attestation framework remains deferred. Do not repeat accepted drills.
+The remaining work is human access, acceptance and recovery (P1-04 through P1-06).
 
 1. **Done and approved:** add the secret-free scope contract, exact Indexer
    role payloads, direct-user mappings and pre-registered denial matrix. Seven
@@ -764,12 +770,15 @@ do not repeat their drills. The detailed human-access criteria remain binding.
    service-credential rollback/revocation/restoration checkpoints, reconciled
    after interruption. The application-profile leg was not applicable; see
    `evidence/rbac/phase1c-rollback-revocation-proof.md`. Do not rerun the drill.
-8. **Current package:** follow `docs/runbooks/rbac-server-dashboard-readonly.md`.
-   Collect local inventory before exact live configuration. Then verify
-   `socanalyst` Dashboard read access and Wazuh write,
-   administration and active-response denials. If built-in `readonly` is
-   used, disclose its broader read scope in the proof. Label dashboard evidence
-   DLS-scoped because agent ID 000 is excluded.
+8. **Approved, not deployed — PR #117:** the [December human-access runbook](runbooks/rbac-human-readonly-deployment.md)
+   replaces the October procedure. Removing the October setup, installing the
+   corrected Server rule and `.kibana` read grant, and exercising rollback and
+   secure restoration require a separately approved maintenance window.
+   Analyst acceptance (M6) requires its own release. Verify `socanalyst` reads,
+   safe denials of writes, administration and active response, and continued
+   administrator access. Label alert evidence DLS-scoped: agent 000 is excluded.
+   The owner accepted broader Server `readonly` reads for this lab; the Indexer
+   filter does not apply to them.
 
 **Gate:** both identities can perform their intended reads; writes and
 management operations fail at Wazuh before any app integration begins;

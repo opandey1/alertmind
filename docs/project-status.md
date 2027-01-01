@@ -1,6 +1,6 @@
 # AlertMind project status
 
-**30 December 2026 · [Overview](../README.md) · [Architecture](../architecture/soc-architecture.md) · [Phase 1 checklist](rbac-phase1-exit-checklist.md)**
+**1 January 2027 · [Overview](../README.md) · [Architecture](../architecture/soc-architecture.md) · [Phase 1 checklist](rbac-phase1-exit-checklist.md)**
 
 The **capstone is complete**. The **live connection between the assistant and Wazuh is not**.
 The lab has collected real endpoint telemetry. The Streamlit app reads a frozen corpus or
@@ -27,7 +27,7 @@ to distinguish results from blank worksheets.
 
 | Gate | Recorded result | Evidence or next requirement |
 |---|---|---|
-| P1-00 · Indexer and transport | Accepted. Both Indexer users were limited to alerts for agents 001 and 002. The inherited private-index write grant was removed. | [Indexer enforcement](../evidence/rbac/phase1b-indexer-enforcement-proof.md), [restricted SSH and TLS](../evidence/rbac/phase1c-ssh-transport-proof.md), [boot ordering](../evidence/rbac/phase1c-ssh-boot-order-proof.md) and [credential and key drill](../evidence/rbac/phase1c-rollback-revocation-proof.md). This was not application rollback. |
+| P1-00 · Indexer and transport | Accepted. Both roles filter alerts to agents 001 and 002. The inherited private-index write grant was removed. | [Both role mappings and service-account read/write checks](../evidence/rbac/phase1b-indexer-enforcement-proof.md), [restricted SSH and TLS](../evidence/rbac/phase1c-ssh-transport-proof.md), [boot ordering](../evidence/rbac/phase1c-ssh-boot-order-proof.md) and [credential and key drill](../evidence/rbac/phase1c-rollback-revocation-proof.md). This was not application rollback. |
 | P1-01 · Dashboard broker | Compact TLS package reviewed for the recorded lab version. | [Selected deployment design](runbooks/rbac-broker-tls-compact-deployment.md). The larger experimental attestation framework is not deployed or approved for use. |
 | P1-02 · Rehearsal | Interruption, refusal, rollback and secure restoration exercised on an isolated clone. | [Clone result](../evidence/rbac/compact-broker-clone-proof-2026-10-03.md). It does not prove service behavior on the original VM. |
 | P1-03 · Original Dashboard | Scoped acceptance: the owner reported trusted browser login, Server reads, refresh, sign-out and fresh login, and both saved dashboards working as administrator. | [Recorded disposition](rbac-phase1-exit-checklist.md). Synthetic retry plus reauthentication was accepted. Actual issued-token HTTP 401 retry was **not tested**. Administrator access does not prove analyst access. |

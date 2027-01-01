@@ -1,4 +1,10 @@
-# Compact Dashboard broker TLS package — Batch A candidate
+# Compact Dashboard broker TLS package — Batch A
+
+> **Recorded status:** This compact package was deployed on the original VM
+> and passed scoped administrator acceptance (P1-03). The experimental
+> OS/runtime attestation framework was not deployed. See the
+> [Phase 1 checklist](../rbac-phase1-exit-checklist.md) for what was tested
+> and what remains open. This design record does not authorize execution.
 
 **1 October 2026: owner confirmed focused approval of `7e53ecd` and reused candidate.**
 This records the owner's review confirmation, not a Codex self-review; no reviewer
@@ -11,8 +17,7 @@ is owner-confirmed focused-approved/merged (`9dda08b`). The additive
 has owner-confirmed focused approval (`6ca2090`). Following separate recovery
 and renewed release, E3/E4 and the finite native rehearsal passed on 3 October;
 see the [accepted result](../../evidence/rbac/compact-broker-clone-proof-2026-10-03.md).
-Actual original-VM broker TLS and human `socanalyst` activation remain NOT TESTED. Follow the
-[finite checklist](../rbac-phase1-exit-checklist.md), not the deferred guard work.
+The rehearsal alone did not test the original VM or analyst access.
 
 ## Supported scope and trust
 
@@ -137,7 +142,7 @@ STOP/code only. Root CLI/startup checks disable core dumps before reading it;
 Python cannot guarantee erasure of those in-memory credentials. Vendor HTTP
 response bodies are outside this output guarantee.
 
-## Verification and finite next step
+## Verification and subsequent deployment
 
 The [retained offline verification record](../../siem/rbac/broker_tls/compact-verification-2026-10-01.json)
 binds the public bundle hashes, local checks and explicit non-acceptance fields.
@@ -153,12 +158,13 @@ rerun: **17 groups passed**, including negative TLS, proxy/redirect mutants and
 refresh semantics. Packaged axios 1.12.2, workstation Node v24.19.0/Windows,
 synthetic pin/adapted Linux metadata — not VM packaged Node or live broker proof.
 
-P1-02's finite clone rehearsal is now accepted; do not replay it. Next is the
-[separate original-VM package](rbac-broker-tls-compact-live-deployment.md), awaiting
-focused review and owner maintenance release. Actual broker login/read/refresh
-TLS and admin/two-dashboard continuity precede human mapping/UI. Completed SSH,
-rotation and PID 1 diagnostics are not repeated. P1-03–06 stay pending; broader
-Server `readonly` scope still needs owner decision.
+The [original-VM deployment](rbac-broker-tls-compact-live-deployment.md)
+followed the accepted clone rehearsal. Trusted administrator reads, fresh login
+and both saved dashboards passed. The reviewer accepted synthetic retry tests
+plus reauthentication; actual issued-token HTTP 401 retry remains **not tested**.
+The owner accepted the broader Server `readonly` scope for this lab. That decision
+does not establish analyst access. [P1-04 through P1-06](../project-status.md)
+remain open. Do not repeat the completed clone, SSH, rotation or PID 1 checks.
 
 For updates, `pause` and preserve recovery state before normal vendor maintenance;
 review/rebuild the compact contract on a clone before secure restart. Unknown

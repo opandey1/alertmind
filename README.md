@@ -14,12 +14,12 @@ all six mistakes, at a median cost of **1.68 extra minutes per false positive**.
 Wazuh alerts, execute queries or take response actions. The capstone is complete;
 [read-only integration is still in progress](docs/project-status.md).
 
-[Quickstart](#quickstart) · [Follow one alert](#follow-one-alert) · [Results](#what-the-study-found) · [Lab](#inside-the-lab) · [Verify the evidence](#verify-the-evidence) · [Technical report](report.md)
+[Quickstart](#quickstart) · [Architecture](architecture/soc-architecture.md) · [Detection engineering](detections/sigma/notes.md) · [Results](#what-the-study-found) · [Project status](docs/project-status.md) · [Technical report](report.md)
 
 ![Mock walkthrough of alert A18. The operational draft copies T1059.001. Changing views marks it outdated. Running again without the rule label returns no technique.](docs/media/a18-walkthrough.gif)
 
-*12-second walkthrough of the actual app using a saved lab alert and the offline mock.
-The mock illustrates label copying. It is not a model benchmark.*
+*[Follow one alert](#follow-one-alert) in this 12-second walkthrough of the app.
+The offline mock illustrates label copying on a saved lab alert. It is not a benchmark.*
 
 ## Quickstart
 
@@ -94,10 +94,14 @@ the alert to reaching a disposition. It excludes model inference.
 
 The two time columns are group medians. The **+1.68 minutes** on a false positive is
 the median of the six *individual differences*, not the difference between the two
-group medians. Analyst accuracy was **20/20 in both passes**. Alert class and assistant
-correctness coincided, so the study cannot isolate which drove the time difference.
-Only the Llama workflow was timed. See the [protocol](measurement/assisted-timing-protocol.md)
-and [paired observations](measurement/timing-log.csv).
+group medians. Analyst accuracy was **20/20 in both passes**.
+
+The analyst saw the same alerts twice, with assistance only on the second pass.
+Even after a washout period and a change of order, familiarity may have contributed
+to the speed-up. Alert class and assistant correctness also coincided, so the study
+cannot isolate their effects. Only the Llama workflow was timed.
+See the [protocol](measurement/assisted-timing-protocol.md) and
+[paired observations](measurement/timing-log.csv).
 
 ### What changed when the labels came out
 
@@ -123,6 +127,7 @@ on 40/40 calls; that check could not catch such mistakes.
 Llama configuration missed every benign case. These are single lab runs with different
 models, settings and hosting, not a controlled ranking or production accuracy estimate.
 Qwen was a post-submission comparison, not a deployment approval.
+[Verify the evidence](#verify-the-evidence) using the saved runs.
 
 ## How the assistant handles data
 
@@ -164,8 +169,13 @@ latency nor analyst time.
 **Implemented and independently reviewed — restricted transport** over SSH with TLS
 to the Wazuh Indexer ([PR #16](https://github.com/opandey1/alertmind/pull/16)).
 The [rollback/revocation drill](evidence/rbac/phase1c-rollback-revocation-proof.md)
-covered the service credential and SSH key. The [Indexer tests](evidence/rbac/phase1b-indexer-enforcement-proof.md)
-confirmed that `socanalyst` and `assistant-svc` could read alerts only for agents `001` and `002`.
+covered the service credential and SSH key.
+
+The [analyst role](siem/rbac/indexer-role_socanalyst_ro.json) and
+[service role](siem/rbac/indexer-role_assistant_alerts_ro.json) both restrict
+alert reads to agents `001` and `002`. The [published Indexer tests](evidence/rbac/phase1b-indexer-enforcement-proof.md)
+show both role mappings and demonstrate allowed reads and denied writes for
+`assistant-svc`. They do not establish `socanalyst` Dashboard access.
 
 These lab controls do not connect the app. On the later **4.14.7-1** lab, the corrected
 human read-only package is approved but not installed. Analyst acceptance and recovery
