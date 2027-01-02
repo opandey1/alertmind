@@ -35,8 +35,11 @@ Already cloned? Start in the repository root and run `cd assistant`. Choose one 
 
 **Windows PowerShell**
 
+If the Windows launcher (`py`) isn't installed, check `python --version`.
+If it reports Python 3.12, use `python -m venv .venv` for the first line.
+
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
