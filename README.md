@@ -86,6 +86,11 @@ One analyst triaged the [same 20 alerts](measurement/alert-corpus.json) first wi
 assistance and later with pre-generated `llama3.1:8b` drafts. The clock ran from opening
 the alert to reaching a disposition. It excludes model inference.
 
+The [scoring rule](assistant/scoring.py) counts an attack disposition as correct
+if the model says **likely true positive** or **needs investigation**. For a benign
+alert, only **likely benign** counts. These scores measure triage decisions, not
+whether the model identified the exact ATT&CK technique.
+
 | Alerts | Without a draft | With a draft | Paired observation |
 |---|---:|---:|---|
 | 14 attacks, assistant correct | 11.43 min | 8.00 min | All 14 faster |
@@ -94,10 +99,12 @@ the alert to reaching a disposition. It excludes model inference.
 
 The two time columns are group medians. The **+1.68 minutes** on a false positive is
 the median of the six *individual differences*, not the difference between the two
-group medians. Analyst accuracy was **20/20 in both passes**.
+group medians. Analyst accuracy was **20/20 in both passes**. The analyst also
+designed the attacks and knew the ground truth, so that accuracy may not carry
+over to unfamiliar incidents.
 
 The analyst saw the same alerts twice, with assistance only on the second pass.
-Even after a washout period and a change of order, familiarity may have contributed
+Even after a washout period, familiarity may have contributed
 to the speed-up. Alert class and assistant correctness also coincided, so the study
 cannot isolate their effects. Only the Llama workflow was timed.
 See the [protocol](measurement/assisted-timing-protocol.md) and
@@ -123,9 +130,16 @@ For example, a query using a rule decoder's field name instead of the indexed Wa
 field failed the runnable-as-written test. All three matched pairs produced valid JSON
 on 40/40 calls; that check could not catch such mistakes.
 
-**Decision:** don't delegate alert closure to the assistant. In particular, the tested
-Llama configuration missed every benign case. These are single lab runs with different
-models, settings and hosting, not a controlled ranking or production accuracy estimate.
+In the strict view, GPT-5.5 scored 13/14 on attack dispositions without calling
+any attack **likely true positive**. It recommended investigation for 13 and
+called [A18](#follow-one-alert) **likely benign** in both views. A18's decoded
+PowerShell payload calls itself a test, but the [study](report.md#11-limitations--threats-to-validity)
+retains the attack label. Qwen also missed an attack in the strict view: it
+called A10 (Word launching a command shell) **likely benign**.
+
+**Decision:** don't delegate alert closure to the assistant. Models missed attacks,
+and Llama failed to clear any benign alert. These single lab runs used different
+models, settings and hosting. They don't establish a ranking or production accuracy.
 Qwen was a post-submission comparison, not a deployment approval.
 [Verify the evidence](#verify-the-evidence) using the saved runs.
 
@@ -156,6 +170,10 @@ The submitted lab used Wazuh **4.14.5** in VirtualBox. Windows 11 with Sysmon an
 Ubuntu with auditd sent events through Wazuh agents. Detection and forwarding took a
 median **2.32 seconds** from event to alert in the lab. This measures neither model
 latency nor analyst time.
+
+The [rebuild guide](docs/rebuild-guide.md) includes manual setup instructions.
+The [VM exports](docs/artifacts.md) were for private assessment and are not
+included in this repository.
 
 | Area | What was verified | Inspect |
 |---|---|---|
