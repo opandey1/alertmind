@@ -1,25 +1,30 @@
 # Runbook — Phase 1C restricted SSH transport
 
-**Status:** The reviewed package was owner-executed and its sanitized live
+> **Recorded status:** The [restricted SSH transport](../../evidence/rbac/phase1c-ssh-transport-proof.md)
+> was accepted in PR #16. The [boot-order recovery](../../evidence/rbac/phase1c-ssh-boot-order-proof.md)
+> and [rollback/revocation drill](../../evidence/rbac/phase1c-rollback-revocation-proof.md)
+> followed in PRs #20 and #21. No repeat or change is authorized here.
+
+**Historical status at PR #16:** The reviewed package was owner-executed and its sanitized live
 evidence was independently approved and merged through PR #16 at `0ebc665`.
 This runbook remains the reproducible configuration and rollback reference; it
 is not authority to repeat or alter the transport without a new review. The
 rollback/revocation drill remains pending.
 
-**Maintenance note:** The accepted proof below used OpenSSH `.3.5`. A later
+**Maintenance history:** The accepted proof below used OpenSSH `.3.5`. A later
 Ubuntu security update installed `.3.6`, and the next reboot exposed a race
-between `ssh.service` and assignment of the host-only address. The additive,
-unexecuted recovery package is in
+between `ssh.service` and assignment of the host-only address. The recovery
+procedure is in
 [`rbac-phase1c-ssh-boot-order-recovery.md`](rbac-phase1c-ssh-boot-order-recovery.md).
 Every `.3.5` value below remains an initial-execution fact, not a claim about
 the current package or authority to downgrade it.
 
 Section 11 is an immediate fail-safe teardown, not the acceptance drill. The
-separate, currently unexecuted
+separate
 [`rbac-phase1c-rollback-revocation-drill.md`](rbac-phase1c-rollback-revocation-drill.md)
 adds service-credential and SSH-client-key rotation, restoration, ordered
-health checks and a sanitized evidence contract. Do not execute that package
-until it receives independent review.
+health checks and a sanitized evidence contract. The original review and
+execution approvals do not authorize another run.
 
 **Scope:** install OpenSSH Server on `wazuh-siem`, keep it inert throughout
 installation, validate a host-only/local-forward-only policy, and only then

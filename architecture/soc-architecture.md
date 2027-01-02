@@ -79,7 +79,7 @@ a firewall restriction remains a hardening item.
 | 22/TCP | SSH (post-submission) | Host-only address; the dedicated key permits a local forward to the VM’s loopback Indexer, not a shell |
 | 1514/TCP | `wazuh-remoted` — agent event channel | LabNet |
 | 1515/TCP | `wazuh-authd` — agent enrolment | LabNet |
-| 55000/TCP | Wazuh Server API | Management plane; Dashboard connects over verified TLS to `localhost`. Not an assistant endpoint |
+| 55000/TCP | Wazuh Server API | [Recorded on all IPv4 and IPv6 interfaces](../docs/runbooks/rbac-wazuh-read-only-setup.md#6-sanitized-inventory-record). The Dashboard uses verified TLS to `localhost`. The assistant does not use this API. |
 | 9200/TCP | `wazuh-indexer` / OpenSearch | Localhost only |
 | 443/TCP | Wazuh Dashboard | Recorded on `0.0.0.0`; not host-only |
 
@@ -278,6 +278,8 @@ login, a constrained reader or an in-app live alert workflow.
 
 - **Snapshots and cleanup:** clean snapshots are taken before controlled validation; the attack runbook includes teardown procedures and distinguishes thin simulations from direct behaviour.
 - **Secrets:** generated credentials and certificates are not committed. Redaction covers tested patterns but cannot guarantee removal of unknown, encoded or unlabelled secrets.
+- **Management access:** using `localhost` does not restrict the Server API listener. Restricting access to TCP 55000 by interface or firewall remains open, as it does for the Dashboard on TCP 443.
+- **Model requests:** the [assistant client](../assistant/llm.py) follows no redirects. It bypasses proxies for `localhost` and loopback IP addresses. Hosted endpoints retain normal proxy settings.
 - **Prompt injection:** detection and containment reduce risk but do not prove semantic resistance. No-tools architecture and analyst review limit machine-level impact.
 - **Indexer deletion risk:** [recorded settings](../evidence/rbac/phase0-owner-checklist.md) show `action.destructive_requires_name=false`. An administrator with delete privileges can target indices by wildcard. The [test matrix](../siem/rbac/negative-test-matrix.md) prohibits the optional index-delete probe. No setting was changed.
 - **Resource management:** VMs are staggered on the constrained host; the SIEM plus one endpoint is the normal operating set.

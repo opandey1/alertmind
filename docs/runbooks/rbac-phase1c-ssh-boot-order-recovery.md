@@ -1,6 +1,10 @@
 # Runbook — Phase 1C SSH boot-order recovery
 
-**Status:** Recovery package independently approved and merged through PR #19
+> **Recorded status:** PR #20 accepted the [boot-order and transport checks](../../evidence/rbac/phase1c-ssh-boot-order-proof.md)
+> after a controlled reboot. The [subsequent drill](../../evidence/rbac/phase1c-rollback-revocation-proof.md)
+> was accepted in PR #21. Neither procedure is authorized for replay.
+
+**Historical status before evidence review:** Recovery package independently approved and merged through PR #19
 at `32496af`. The owner completed the gated checks on 5 September 2026; the
 [separate maintenance evidence](../../evidence/rbac/phase1c-ssh-boot-order-proof.md)
 awaits independent review. This is not approval to resume the rollback drill
@@ -10,7 +14,7 @@ or to repeat live mutations outside their documented gates.
 ordering `ssh.service` after `network-online.target`, then revalidate the
 Ubuntu security-update package pair and the complete transport boundary across
 one controlled reboot. This is maintenance of the implemented transport, not
-Wazuh application integration and not the pending rollback/revocation drill.
+Wazuh application integration and not the separate rollback/revocation drill.
 
 ## 1. Why this recovery exists
 
