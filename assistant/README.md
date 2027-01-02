@@ -10,12 +10,10 @@ It is built to be **safe** (secrets redacted before the model; alert content tre
 
 ## 1. Pipeline
 
-**Transport maintenance and rollback (2026-09-07):** The OpenSSH `.3.6`
-boot-order maintenance evidence and guards were independently approved and
-merged through PR #20. The subsequent owner-executed
-[rollback/revocation record](../evidence/rbac/phase1c-rollback-revocation-proof.md)
-awaits independent review and retains its interruptions and rechecks.
-No live reader or application authentication is implemented.
+**Lab transport, not a live reader.** The OpenSSH `.3.6` boot-order evidence
+was accepted in PR #20. The [service credential and SSH key drill](../evidence/rbac/phase1c-rollback-revocation-proof.md)
+was accepted in PR #21, including the recorded interruptions and rechecks.
+See [project status](../docs/project-status.md) for the remaining access work.
 
 **Batch evaluation path** (the measured artifact):
 
@@ -293,7 +291,7 @@ program answers. A gateway, or a tunnel to an Ollama on another computer, can gi
 
 A second Streamlit tab, **🧪 Paste & inspect**, runs arbitrary *synthetic or approved* telemetry (JSON or plain text) through `redact_alert_with_trace → apply_view → injection scan → boundary gate → prompt → one model call → schema`. It **shares the batch path's redaction implementation, model boundary and egress consent, but is not the same pipeline** — it adds input limits, a redaction trace, injection visibility, delimiter blocking and explicit one-shot audit persistence, and it does not score. It exists to make the redaction and injection claims inspectable live, not just via offline proof files.
 
-- **Local, single-user only.** The app accepts connections only from this computer (`.streamlit/config.toml`). Post-v1 work has independently reviewed the least-privilege Indexer identities and restricted SSH transport described in `architecture/soc-architecture.md` §8; the transport proof was merged through PR #16, while the owner-executed rollback/revocation drill awaits independent evidence review. This UI still has no OIDC/application authorization and does not retrieve live Wazuh alerts, so it is not yet production- or multi-user-safe.
+- **Local, single-user only.** Start from `assistant/` to load the localhost binding in `.streamlit/config.toml`. Analyst and Evaluator are display modes, not authenticated roles. The app **does not retrieve live Wazuh alerts**. Separate lab work demonstrated [scoped Indexer access and restricted SSH transport](../architecture/soc-architecture.md#8-rbac--access-control) (transport PR #16) and completed the service credential/key rollback/revocation drill (PR #21). See [project status](../docs/project-status.md) for the remaining human access and application work.
 - **Input limits:** ≤ 50,000 chars, depth ≤ 20, ≤ 10,000 nodes.
 - **Hard boundary gate:** a literal `<ALERT_DATA>`/`</ALERT_DATA>` delimiter in any model-bound key or value **blocks the call**. Enforcement independently checks the complete serialized object immediately before the provider path.
 - **Egress consent:** as in §4, bound to the current input, view, provider, model and endpoint. Only `localhost` and loopback IP addresses (`127.x.x.x`, `::1`) count as this computer. Other names and spellings, such as `localhost.` or `127.1`, always need consent. The audit record says whether the call needed it, by the last answer of the server.

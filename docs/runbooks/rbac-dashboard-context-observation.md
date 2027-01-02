@@ -1,6 +1,12 @@
 # Actual socanalyst Dashboard account/context and matching-rule observation
 
-**Status, 5 October 2026: C2 input and C3 transport diagnostics awaiting review.**
+> **Recorded status:** The [6 October 2026 result](../../evidence/rbac/dashboard-context-result-2026-10-06.md)
+> records two matching Dashboard account reads. Neither administrator rule
+> matched `socanalyst`. This was an owner-attested observation, not a capture
+> of the broker request or proof of effective Server permissions. Do not
+> repeat the observation. No VM or browser action is authorized here.
+
+**Historical status, 5 October 2026: C2 input and C3 transport diagnostics awaiting review.**
 The earlier C2 EOF and later owner-reported C3 READ_RULES/TIMEOUT attempts are
 retained failures, not accepted observations. The refreshed public packet uses
 a revised reader and observer at a NEW stage,
@@ -285,7 +291,6 @@ Do not claim post-run continuous service health from C3's pre-run checks. A
 failure/interrupt consumes this one-run release: retain its output/stage and
 seek scoped diagnosis; no automatic retry, password reset or permission repair.
 
-Next: focused review of the actual scoped account evidence and all matching
-rules. Only then prepare the exact Server mapping/read-only UI/private recovery
-and safe-denial package, with another explicit owner maintenance release. This
-observation cannot close P1-04/05/06 or authorize activation by itself.
+**After the observation:** the [human access package](rbac-human-readonly-deployment.md)
+was reworked and approved in December, not deployed. The observation alone
+cannot close P1-04/05/06 or authorize activation.

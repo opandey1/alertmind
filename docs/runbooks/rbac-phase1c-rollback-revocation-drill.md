@@ -1,10 +1,14 @@
 # Runbook — Phase 1C rollback and revocation drill
 
-**Status:** Secret-free drill package; not yet executed. Every command and the
+> **Recorded status:** The owner completed the [rollback/revocation drill](../../evidence/rbac/phase1c-rollback-revocation-proof.md).
+> PR #21 accepted the service credential and SSH client key checks, not
+> application rollback. This runbook does not authorize a repeat.
+
+**Historical status before execution:** Secret-free drill package; not yet executed. Every command and the
 contract tests must receive independent review before the owner runs Stage 1.
 Each later `STOP POINT` is a separate human/reviewer gate.
 
-**Current prerequisite:** A post-review Ubuntu update installed OpenSSH `.3.6`
+**Prerequisite at the time:** A post-review Ubuntu update installed OpenSSH `.3.6`
 and exposed an SSH bind-before-host-only-address race on reboot. Do not run this
 drill until the additive
 [`rbac-phase1c-ssh-boot-order-recovery.md`](rbac-phase1c-ssh-boot-order-recovery.md)

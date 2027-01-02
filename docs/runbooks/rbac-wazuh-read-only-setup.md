@@ -1,11 +1,14 @@
 # Runbook — RBAC and read-only Wazuh integration
 
-**Status:** Phase 0 and the Phase 1A/1B Indexer identity and enforcement gates
-are independently approved and merged through PR #10. The restricted Phase 1C
-SSH transport was owner-executed, independently reviewed and merged through PR
-#16 at `0ebc665`; its rollback/revocation drill remains pending. Wazuh
-Server/Dashboard, identity-provider and application configuration remain
-unchanged.
+> **Recorded status:** The [Indexer checks](../../evidence/rbac/phase1b-indexer-enforcement-proof.md),
+> restricted SSH transport and [rollback/revocation drill](../../evidence/rbac/phase1c-rollback-revocation-proof.md)
+> are complete (P1-00). The Dashboard passed scoped administrator checks
+> (P1-03). [Analyst access and recovery](../project-status.md#access-controls-where-the-proof-stops)
+> remain open. This runbook does not authorize execution.
+
+**Historical status at PR #16:** Phase 0 and the Phase 1A/1B Indexer checks
+had been approved and merged through PR #10. PR #16 (`0ebc665`) covered
+restricted SSH transport, before the drill and Server/Dashboard changes.
 
 **Applies to:** the post-v1 local-first analyst profile described in
 [`docs/rbac-wazuh-read-only-implementation-plan.md`](../rbac-wazuh-read-only-implementation-plan.md).
@@ -39,10 +42,8 @@ it to `main` at `de4b6a5`. The Phase 1A identity package was subsequently
 approved and merged at `76246e8`; its custom roles and users were created as
 recorded in Section 8. The completed Indexer enforcement proof was approved and
 merged through PR #10 at `f20800d`. The restricted transport and sanitized live
-proof were subsequently approved and merged through PR #16 at `0ebc665`. The
-current stop point is a separately reviewed design for the next Wazuh
-Server/Dashboard read-only gate; the rollback/revocation drill also remains
-pending.
+proof were subsequently approved and merged through PR #16 at `0ebc665`.
+The drill and Server/Dashboard work followed that checkpoint.
 
 ## 2. Rules for collecting inventory
 
@@ -489,8 +490,8 @@ security regression, not a rollback.
 The reviewed package below was owner-executed, and its sanitized live proof was
 independently approved and merged through PR #16 at `0ebc665`. The procedure is
 retained as a reproducibility and rollback reference, not as authority to
-repeat or alter the live transport. The rollback/revocation drill remains
-pending.
+repeat or alter the live transport. The separate rollback/revocation drill
+was later accepted in PR #21.
 
 The preferred transport keeps Indexer on VM loopback and forwards Windows
 `127.0.0.1:19200` over SSH on the host-only adapter to VM

@@ -1,5 +1,11 @@
 # Server/Dashboard read-only implementation gate
 
+> **Recorded status:** The October human configuration was installed but
+> rejected in review. The [corrected package](rbac-human-readonly-deployment.md)
+> was approved through `8cb6af9` and merged in PR #117, not installed.
+> [P1-04 to P1-06](../project-status.md#access-controls-where-the-proof-stops)
+> remain open. This design history does not authorize any VM or browser action.
+
 **Correction, 25 December 2026:** this page used to say that adding the
 analyst's role to the Dashboard read-only list only suppresses editing controls.
 That is wrong on Wazuh Dashboard 4.14.7. A listed role loses every app except
@@ -9,7 +15,7 @@ The [reworked package](rbac-human-readonly-deployment.md) and its
 [review notes](../reviews/human-readonly-rework-2026-12-25.md) give the evidence.
 The affected lines below are corrected. Dated status text is left as history.
 
-**Active work order, updated 6 October 2026:** use the [finite Phase 1 exit checklist](../rbac-phase1-exit-checklist.md).
+**Historical work order, 6 October 2026 (before installation):** use the [finite Phase 1 exit checklist](../rbac-phase1-exit-checklist.md).
 The compact package and clone rehearsal are complete recorded checkpoints;
 original-VM deployment/start and trusted-profile L6 reads/continuity now have
 owner-reported PASS. Complete owner-executed H3 permission baseline is now
@@ -20,7 +26,7 @@ No original-VM mapping/UI installation or human acceptance is claimed yet.
 Expanded OS/runtime attestation is deferred; the actual-context, permission,
 safe-denial and broader-Server-scope requirements in this runbook remain.
 
-**Status:** Local configuration and corrected Server-admin inventory completed
+**Status at that checkpoint:** Local configuration and corrected Server-admin inventory completed
 from owner-reported output. Broker TLS remediation is deployed, with trusted
 actual administrator Server reads, ordinary refresh, logout/login and both saved
 dashboards reported PASS on 3 October. Issued-token refresh/HTTP-401 retry remains
@@ -38,7 +44,7 @@ remain checkpoint-scoped, not proof of current availability.
 
 ## 1. Exact boundary and target
 
-This completes the human `socanalyst` Wazuh access gate before the separate
+This gate covers human `socanalyst` access to Wazuh before the separate
 OIDC/reader/UI implementation. The three authorization planes stay distinct:
 
 | Plane | Target | Preserve / prohibit |
@@ -136,11 +142,10 @@ this gate. The fresh package versions must still support the reviewed design.
 
 ## 3. Read-only follow-up inventory before mutation
 
-The new [combined permission baseline](rbac-human-permission-baseline.md) reuses
-the exact corrected Server reader and adds fresh relevant Indexer checks. It
-emits no mapping payload and cannot prove Dashboard context. It is offline
-preparation awaiting focused review and separate run release, not a new broker
-deployment or foundation-drill replay.
+The owner completed the [combined permission baseline](rbac-human-permission-baseline.md)
+(H3) before the Dashboard observation. It reused the corrected Server reader
+and added Indexer checks. It did not establish Dashboard context, deploy
+the broker or repeat the transport drills.
 
 The [authenticated Server inventory package](rbac-server-authenticated-inventory.md)
 implements the Server-admin slice below. The reviewed reader correction passed
@@ -289,6 +294,10 @@ review decision; do not fabricate success or quietly remove the criterion.
 
 ## 6. Rollback, evidence and next handoff
 
+**Historical recovery scope only.** The December package has separate Server
+and Indexer rollback steps. For that package, see [Going back](rbac-human-readonly-deployment.md#going-back);
+do not apply the earlier instructions below.
+
 On a failed acceptance check, stop new analyst sessions. Revert only the newly
 added Server mapping relationship/rule and exact Dashboard lines from the
 private before-state; restore Dashboard and recheck administrator access and
@@ -304,14 +313,13 @@ identity/context, exact requests/status/error classification, positive controls,
 denials, broader Server-read disclosure, failures and rollback results. Unrun
 rows remain NOT TESTED. Do not add a "proof" file before execution.
 
-**Next owner action:** obtain focused review of the new context observation
-package, including its scoped-account/factory equivalence and owner-attestation
-limits, then explicitly release one original-VM/browser observation batch. No
-outputs are requested before that release. Do not replay completed H3, broker
-deployment, PID 1 diagnostics or drills. Broader Server readonly scope is already
-accepted for this lab; it remains unconstrained by Indexer DLS.
-**Next author action:** after accepted actual context/rule evidence, prepare the
-exact mapping/UI, recovery and safe-denial package. No Server mapping payload,
-UI mutation or broader role is authorized now. Do not improvise live permissions.
-Then, after this gate passes, implement OIDC/named permissions, the constrained
-Indexer reader, guarded live-alert triage and transactional sanitized auditing.
+**Historical handoff:** The [context observation](../../evidence/rbac/dashboard-context-result-2026-10-06.md)
+preceded the October installation. It did not prove effective Server permissions.
+The owner accepted broader Server read access for the lab; Indexer DLS does
+not constrain those reads. Do not replay H3, the broker deployment, PID 1
+diagnostics or drills.
+
+The [current runbook](rbac-human-readonly-deployment.md) replaces the October
+instructions. The maintenance window and M6 need separate owner releases.
+Application sign-in, the Indexer reader, live triage and audit work follow
+Phase 1.

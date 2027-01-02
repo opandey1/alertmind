@@ -3,22 +3,17 @@
 This directory is the secret-free source location for the post-v1 human and
 machine read-only Wazuh role templates.
 
-**Current status:** Phase 0 and the Phase 1A/1B Indexer identity and enforcement
-gates are independently approved and merged through PR #10. The Phase 1C SSH
-transport was then owner-executed, independently reviewed and merged through
-PR #16 at `0ebc665`. Its rollback/revocation drill is now a secret-free,
-unexecuted review package. An Ubuntu update subsequently moved the installed
-OpenSSH pair from `.3.5` to `.3.6`; the first observed reboot exposed a service
-start before the host-only DHCP address was active. The additive boot-order
-recovery package is also unexecuted and awaits independent review. Phase 1C is
-not complete until the maintenance revalidation and rollback drill receive
-sanitized, independent approval. Wazuh Server/Dashboard, OIDC and application
-integration remain unimplemented.
+**Recorded scope:** Indexer identity and enforcement passed review in PR #10.
+The restricted SSH transport (PR #16), OpenSSH `.3.6` boot-order correction
+(PR #20) and service credential/key rollback/revocation drill (PR #21) are
+accepted. This is not application integration or human Dashboard acceptance.
+See the [project status](../../docs/project-status.md) and
+[evidence index](../../evidence/rbac/README.md).
 
-Planned identities:
+Indexer identities and intended use:
 
-- `socanalyst`: routine human dashboard investigation with no administration,
-  rule/decoder changes, agent management or active response;
+- `socanalyst`: human alert reads. Usable read-only Dashboard access and
+  administration, write and active-response denials still need live acceptance;
 - `assistant-svc`: machine-only Indexer search/get access to the approved alert
   scope, with no Dashboard tenant and no Wazuh Server API identity. Its initial
   scope is `wazuh-alerts-4.x-*` with DLS on `agent.id` 001/002.
@@ -37,22 +32,23 @@ stores nothing on disk and does not change a Dashboard file or service.
 [`build_human_readonly_packet.py`](build_human_readonly_packet.py) and
 [`stage_human_readonly.py`](stage_human_readonly.py) build and stage the public
 packet. Follow the [runbook](../../docs/runbooks/rbac-human-readonly-deployment.md).
-It awaits focused re-review and an owner release. It replaces the October package,
-which also added the role to the Dashboard read-only list and so hid the Wazuh
-pages from the analyst.
+The correction through `8cb6af9` passed focused review and merged in PR #117.
+It has not replaced the October installation on the original VM. The old
+package also added the analyst role to the Dashboard read-only list, hiding
+the Wazuh pages in rehearsal. Replacing it requires a separate owner release.
 
-### Human-access step of 4 October 2026 — completed
+### Human-access baseline and context (October 2026)
 
 The complete owner-executed H3 permission baseline is accepted; do not replay it.
 [`observe_dashboard_context.py`](observe_dashboard_context.py),
 [`dashboard_context_observation.js`](dashboard_context_observation.js) and their
 [`public builder`](build_dashboard_context_packet.py) prepare one read-only
-Dashboard-scoped account/all-current-rule observation. The unchanged approved
-Server reader is reused. The actual scoped account is owner-carried evidence;
-factory-context equivalence must receive focused review. No run-as wire body,
-human effective Server policy, mapping payload or UI edit is claimed. The
-[finite runbook](../../docs/runbooks/rbac-dashboard-context-observation.md)
-is held until exact-packet review and explicit original-VM/browser run release.
+Dashboard-scoped account/all-current-rule observation. The
+[6 October result](../../evidence/rbac/dashboard-context-result-2026-10-06.md)
+is owner-attested: neither existing administrator rule matched. This is not a
+capture of the outgoing run-as body or proof of human Server permissions.
+The [observation procedure](../../docs/runbooks/rbac-dashboard-context-observation.md)
+is historical, not a request to repeat the check.
 
 ### 2026-09-24 offline human-access preview
 
@@ -98,28 +94,27 @@ The original execution and immediate fail-safe rollback sequence is in
 `docs/runbooks/rbac-wazuh-ssh-transport.md`. The live transport proof is in
 `evidence/rbac/phase1c-ssh-transport-proof.md`.
 
-Additive, unexecuted OpenSSH `.3.6` boot-order recovery inputs:
+Executed OpenSSH `.3.6` boot-order recovery inputs:
 
 - `ssh-service-network-online.conf` — adds only `Wants=` and `After=` for
   `network-online.target` to `ssh.service`; and
 - `SSH-BOOT-ORDER-SHA256SUMS` — LF-stable transfer hash for that drop-in.
 
-The proposed recovery and controlled-reboot proof is in
-`docs/runbooks/rbac-phase1c-ssh-boot-order-recovery.md`; its blank worksheet is
-`evidence/rbac/phase1c-ssh-boot-order-proof-template.md`. These additive files
-do not alter the accepted `.3.5` manifest or evidence.
+The [controlled-reboot proof](../../evidence/rbac/phase1c-ssh-boot-order-proof.md)
+records recovery without changing the original `.3.5` manifest or evidence.
 
-Unexecuted Phase 1C rollback/revocation inputs:
+Completed Phase 1C rollback/revocation drill inputs:
 
 - `build_assistant_svc_rotation_payload.py` — interactively requires a
   confirmed password distinct from the current one and emits the replacement
   user payload only to standard output for an anonymous pipe; and
 - `ROLLBACK-SHA256SUMS` — LF-stable transfer hash for that helper.
 
-The proposed drill sequence is in
-`docs/runbooks/rbac-phase1c-rollback-revocation-drill.md`. The helper contains
-no credential and must never be redirected or logged when it emits a live
-payload. Its existence does not claim that the drill has run.
+The [drill evidence](../../evidence/rbac/phase1c-rollback-revocation-proof.md)
+records revocation, rotation, interrupted attempts and restoration. The
+[procedure](../../docs/runbooks/rbac-phase1c-rollback-revocation-drill.md)
+is not a request to repeat it. The helper contains no credential; never
+redirect or log its live payload.
 
 ## Inherited `own_index` correction
 
@@ -150,17 +145,15 @@ not mitigate Indexer permissions, and the live Wazuh Dashboard configuration
 currently has multitenancy disabled. Later evidence must still prove that
 `assistant-svc` cannot use Dashboard.
 
-There is intentionally no custom Wazuh Server role payload. The human
-`socanalyst` is planned to use Wazuh's built-in `readonly` Server role,
-whose broader read scope must be disclosed and whose write/active-response
-denials must be tested. `assistant-svc` must not receive any Wazuh Server API
-identity or Dashboard tenant.
+The human design uses the built-in `readonly` Server role. The owner accepted
+its broader system and agent read scope for this lab. Its effective access
+and safe denials remain to be verified. `assistant-svc` must not receive any
+Wazuh Server API identity or Dashboard tenant.
 
-The same DLS also filters human dashboards: `socanalyst` sees only agent IDs
-001/002 (about 24,557 of 35,992 inventoried alert documents), excluding about
-11,445 agent-000 documents. Any dashboard capture under this role must be
-labelled **DLS-scoped** and must not be compared to an administrator screenshot
-as though their totals should match.
+The Indexer filter applies to human **alert documents**, not to Server API
+reads. It excludes agent 000 and permits agents 001/002. Label analyst
+dashboard captures **DLS-scoped**; do not compare their alert totals with an
+administrator screenshot as though the two should match.
 
 No disposable alert/probe index or sentinel may be created. The completed live
 denial proof follows the fail-safe matrix in `negative-test-matrix.md`; the

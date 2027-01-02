@@ -1,6 +1,9 @@
 # Read-only Dashboard access for the analyst
 
-26 December 2026. **Awaiting focused re-review. This page releases no VM action.**
+**Package approved through `8cb6af9` (26 December 2026), merged in
+[PR #117](https://github.com/opandey1/alertmind/pull/117). Not yet deployed.**
+This page releases no VM action. The maintenance window and M6 require
+separate owner releases. See [project status](../project-status.md).
 
 It replaces the October package, which was rejected on 24 December. The reasons,
 the review of 26 December and the evidence are in the

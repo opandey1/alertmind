@@ -1,6 +1,11 @@
 # Original VM — compact broker TLS maintenance and acceptance
 
-**3 October 2026: offline preparation; awaiting focused independent review.**
+> **Recorded outcome:** The original VM received the compact TLS package.
+> The [Phase 1 checklist](../rbac-phase1-exit-checklist.md) records scoped
+> acceptance of the administrator checks (P1-03), not analyst acceptance
+> or deployment of the experimental attestation framework. No repeat is released.
+
+**3 October 2026 preparation record, before focused review.**
 No original-VM execution is released by this document. Review this package and
 the reused candidate/operator/endpoint functions, then obtain explicit owner
 release for the selected maintenance sequence, including Dashboard downtime and
@@ -8,7 +13,7 @@ secure restart. The [accepted clone rehearsal](../../evidence/rbac/compact-broke
 is prerequisite evidence, not permission to apply clone commands to the original.
 
 This implements Batch C's TLS deployment mechanics, not human Server grants,
-OIDC or Phase 1 closure. P1-03–06 remain pending. Use the
+OIDC or Phase 1 closure. P1-03–06 were pending at preparation time. Use the
 [blank live worksheet](../../evidence/rbac/compact-broker-live-proof-template.md)
 to distinguish deployment checks from real broker behavior.
 
@@ -318,8 +323,10 @@ trusted login UI. No intentionally bad peer receives them.
   readonly scope, then reviewed human mapping/UI and safe backend tests (P1-04/05).
   No human mapping, credential rotation or Server action is released here.
 
-Unrun rows remain NOT TESTED. Focused review must resolve which actual refresh/
-scoped-read evidence is sufficient; this package does not claim P1-03 complete.
+The later P1-03 decision accepted synthetic retry tests plus trusted
+reauthentication. Actual issued-token HTTP 401 retry remains **NOT TESTED**.
+See [project status](../project-status.md) for the subsequent scope decision
+and the current analyst package. These procedures do not authorize a new run.
 
 ## Recovery — fixed actions, separately selected after diagnosis
 

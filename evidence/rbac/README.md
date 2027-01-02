@@ -1,7 +1,8 @@
 # RBAC and read-only integration evidence
 
-This directory contains sanitized proof for the post-v1 least-privilege Wazuh
-integration.
+These records cover the post-v1 Wazuh lab. For the latest dispositions see
+[project status](../../docs/project-status.md). Individual records retain the
+review status at capture. Templates and proposed procedures are not results.
 
 The [PID 1 Current-State clone preflight](pid1-current-clone-preflight-2026-09-28.md)
 is an owner-reported image/dpkg candidate only. It is not an authenticated
@@ -33,17 +34,27 @@ closing the original `.3.5` transport evidence gate. After a later Ubuntu
 update installed OpenSSH `.3.6`, the reboot chronology strongly supported a
 bind-before-host-only-address race. The owner completed the additive ordering
 install, one controlled reboot and the refreshed TLS/read/SSH denial matrix.
-The separate [maintenance record](phase1c-ssh-boot-order-proof.md) awaits
-independent evidence review; it is not an availability guarantee. The blank
-[boot-order worksheet](phase1c-ssh-boot-order-proof-template.md) and original
-`.3.5` evidence remain unchanged. The rollback/revocation drill separately has
-an unexecuted [evidence worksheet](phase1c-rollback-revocation-proof-template.md);
-it remains gated and is not evidence that the drill succeeded.
-Wazuh Server/Dashboard configuration, OIDC/application authorization and the
-constrained reader/UI remain unimplemented, so neither Phase 1C as a whole nor
-the complete feature is finished.
+The [boot-order evidence](phase1c-ssh-boot-order-proof.md) was accepted in
+PR #20. The [rollback/revocation drill](phase1c-rollback-revocation-proof.md)
+was then reviewed and accepted in PR #21. It covers the service credential
+and client key, not application rollback. Its
+[worksheet](phase1c-rollback-revocation-proof-template.md) remains blank by design.
 
-Accepted evidence may include:
+## Dashboard and analyst access
+
+- [Isolated clone result](compact-broker-clone-proof-2026-10-03.md): rehearsal only.
+- [Phase 1 checklist](../../docs/rbac-phase1-exit-checklist.md): the scoped
+  original Dashboard TLS and administrator continuity disposition (P1-03).
+  Actual issued-token HTTP 401 retry remains **not tested**.
+- [Account observation](dashboard-context-result-2026-10-06.md): owner-attested
+  Dashboard account and comparison with the then-current rules, not a capture
+  of the broker payload or proof of effective Server permissions.
+- [Human rework verification](human-readonly-rework-verification-2026-12-25.json):
+  rehearsal and test results, not live installation, M6 or recovery acceptance.
+
+## What an evidence package may contain
+
+This is a collection policy, not a list of completed checks:
 
 - snapshot identifier/time and service-health summary;
 - hashes of committed secret-free templates;

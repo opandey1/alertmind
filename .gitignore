@@ -16,6 +16,8 @@ deployment/oidc/keycloak/.env
 .DS_Store
 assistant/outputs/adhoc/
 assistant/outputs/rebuilt/
+# Local Python virtual environments
+.venv/
 # python bytecode
 __pycache__/
 *.py[cod]

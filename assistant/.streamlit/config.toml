@@ -24,6 +24,8 @@ toolbarMode = "minimal"
 [server]
 # Only this computer can open the app. It has no login.
 address = "localhost"
+# Skip the optional email prompt on first launch.
+showEmailPrompt = false
 
 [browser]
 # Send no usage statistics to Streamlit.
